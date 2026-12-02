@@ -7,10 +7,12 @@ function geonet_technician_sidebar($active = 'jobs', $localViews = false)
         ['profile', 'technician.php#profile', 'fa-id-card', 'Profile'],
         ['jobs', 'technician.php#jobs', 'fa-clipboard-list', 'My jobs'],
         ['logs', 'technician.php#logs', 'fa-clock-rotate-left', 'Ticket logs'],
+        ['completion-sms', 'completion-sms.php', 'fa-comment-sms', 'Completion SMS'],
+        ['announcements', 'announcements.php', 'fa-bullhorn', 'Announcements'],
     ];
     ?>
     <aside class="sidebar">
-        <div class="brand"><div class="brand-icon"><i class="fa-solid fa-helmet-safety" aria-hidden="true"></i></div><div><h1>Field portal</h1><p>Technician workspace</p></div></div>
+        <div class="brand"><div class="brand-icon"><i class="fa-solid fa-helmet-safety" aria-hidden="true"></i></div><div><h1>GeoNet Connect</h1><p>Technician workspace</p></div></div>
         <nav class="nav" aria-label="Technician navigation">
             <?php foreach ($items as [$key, $href, $icon, $label]):
                 $local = $localViews && in_array($key, ['profile','jobs','logs'], true);

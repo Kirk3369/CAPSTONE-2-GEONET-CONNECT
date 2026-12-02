@@ -3,6 +3,7 @@ require_once __DIR__ . '/interruptions.php';
 
 function geonet_ensure_work_orders()
 {
+    geonet_ensure_nap_topology();
     geonet_pdo()->exec("SET time_zone = '+08:00'");
     geonet_ensure_interruption_schema();
     geonet_pdo()->exec("CREATE TABLE IF NOT EXISTS maintenance_work_orders (
@@ -127,10 +128,10 @@ function geonet_operational_analytics($from, $to)
     ksort($days); arsort($barangays);
     $q=$pdo->prepare('SELECT public_id AS id, opened_at, status, priority, component FROM tickets WHERE opened_at>=? AND opened_at<? ORDER BY opened_at'); $q->execute([$start,$end]);
     $tickets=$q->fetchAll();
-    $capacity=$pdo->query("SELECT n.name, COALESCE(b.name,'Unassigned') AS barangay,
+    $capacity=$pdo->query("SELECT n.id,n.name, COALESCE(b.name,'Unassigned') AS barangay,
         (SELECT COUNT(*) FROM subscribers s WHERE s.nap_box_id=n.id)+(SELECT COUNT(*) FROM subscription_requests r WHERE r.nap_box_id=n.id AND r.status='pending') AS occupied
         FROM network_assets n LEFT JOIN barangays b ON b.id=n.barangay_id WHERE n.asset_type='nap' ORDER BY n.name")->fetchAll();
-    foreach ($capacity as &$box) { $box['capacity']=geonet_nap_box_capacity(); $box['available']=max(0,$box['capacity']-(int)$box['occupied']); } unset($box);
+    foreach ($capacity as &$box) { $box['link_slots']=geonet_nap_link_slots($box['id']); $box['occupied']=(int)$box['occupied']+$box['link_slots']; $box['capacity']=geonet_nap_box_capacity(); $box['available']=max(0,$box['capacity']-$box['occupied']); } unset($box);
     return ['from'=>$from,'to'=>$to,'reports'=>$reports,'tickets'=>$tickets,'by_day'=>$days,'by_barangay'=>$barangays,'by_technician'=>$techs,'capacity'=>$capacity,
         'summary'=>['reports'=>count($reports),'affected_connections'=>count($repeat),'repeat_connections'=>count(array_filter($repeat,fn($n)=>$n>1)),
         'avg_repair_hours'=>$repair?round(array_sum($repair)/count($repair)/3600,2):null,'repair_samples'=>count($repair),

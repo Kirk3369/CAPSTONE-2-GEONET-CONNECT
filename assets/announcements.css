@@ -1,0 +1,10 @@
+.announcement-editor { margin-bottom: 24px; }
+.announcement-editor form, .announcement-editor label, .announcement-filter { display: grid; gap: 8px; }
+.announcement-editor form { gap: 16px; }
+.announcement-options { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 16px; }
+.announcement-actions { display: flex; gap: 10px; flex-wrap: wrap; margin-top: 12px; }
+.announcement-filter { max-width: 260px; margin-bottom: 20px; }
+.announcement-card { margin-bottom: 16px; overflow-wrap: anywhere; }
+.announcement-body { white-space: pre-wrap; margin: 16px 0; }
+.announcement-card:target { outline: 3px solid #2386b8; outline-offset: 3px; }
+@media(max-width:600px) { .announcement-options { grid-template-columns: 1fr; } }

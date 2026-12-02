@@ -18,6 +18,8 @@ $_SESSION["profile_csrf_token"] = $csrfToken;
     <link rel="stylesheet" href="assets/vendor/leaflet/leaflet.css">
     <link rel="stylesheet" href="assets/app.css?v=<?php echo (int) filemtime(__DIR__ . "/assets/app.css"); ?>">
     <link rel="stylesheet" href="assets/design-system.css?v=<?php echo filemtime(__DIR__ . "/assets/design-system.css"); ?>">
+    <link rel="stylesheet" href="assets/ticket-completion-sms.css?v=<?php echo filemtime(__DIR__.'/assets/ticket-completion-sms.css'); ?>">
+<?php require __DIR__.'/includes/mock-context.php'; ?>
 </head>
 <body>
 <div class="app">
@@ -25,6 +27,7 @@ $_SESSION["profile_csrf_token"] = $csrfToken;
     <div class="main">
         <header class="topbar">
             <div>
+                <span class="portal-label">Technician portal</span>
                 <h2>Assigned work</h2>
                 <p class="topbar-sub">Jobs and tickets for your crew assignment</p>
             </div>
@@ -74,7 +77,6 @@ $_SESSION["profile_csrf_token"] = $csrfToken;
                         <select id="availabilitySelect" name="availability" required>
                             <option value="available">Available</option>
                             <option value="on_duty">On duty</option>
-                            <option value="en_route">En route</option>
                             <option value="off_duty">Off duty</option>
                         </select>
                         <button class="btn btn-outline" type="submit" id="saveAvailability">Update</button>
@@ -147,7 +149,9 @@ $_SESSION["profile_csrf_token"] = $csrfToken;
         </div>
     </div>
 </div>
+<script src="assets/technician-navigation.js?v=<?php echo filemtime(__DIR__.'/assets/technician-navigation.js'); ?>"></script>
 <script src="assets/vendor/leaflet/leaflet.js"></script>
+<script src="assets/nap-branches.js?v=<?php echo filemtime(__DIR__.'/assets/nap-branches.js'); ?>" data-csrf="<?php echo htmlspecialchars($csrfToken); ?>"></script>
 <script src="assets/data.js"></script>
 <script src="assets/data-api.js"></script>
 <script src="assets/map-legend.js?v=<?php echo (int) filemtime(__DIR__ . "/assets/map-legend.js"); ?>"></script>
@@ -175,14 +179,14 @@ $_SESSION["profile_csrf_token"] = $csrfToken;
     const activeJobs = jobs.filter((j) => j.status !== "resolved").length;
     document.getElementById("statJobs").textContent = activeJobs;
     document.getElementById("statTickets").textContent = openTickets.length;
-    document.getElementById("statAvail").textContent = (tech?.availability || "—").replace("_", " ");
+    document.getElementById("statAvail").textContent = (tech?.availability || "—").replace("_", " ").replace(/^./, letter => letter.toUpperCase());
     document.getElementById("statPhone").textContent = tech?.phone || "—";
     const availabilitySelect = document.getElementById("availabilitySelect");
     const availabilityForm = document.getElementById("availabilityForm");
     const availabilitySave = document.getElementById("saveAvailability");
     const availabilityMessage = document.getElementById("availabilityMessage");
     if (tech) {
-        availabilitySelect.value = tech.availability;
+        availabilitySelect.value = tech.availability === "en_route" ? "on_duty" : tech.availability;
     } else {
         availabilitySelect.disabled = true;
         availabilitySave.disabled = true;
@@ -207,7 +211,7 @@ $_SESSION["profile_csrf_token"] = $csrfToken;
                 throw new Error(result.error || "Could not update availability.");
             }
             tech.availability = result.availability;
-            document.getElementById("statAvail").textContent = result.availability.replace("_", " ");
+            document.getElementById("statAvail").textContent = result.availability.replace("_", " ").replace(/^./, letter => letter.toUpperCase());
             availabilityMessage.textContent = result.message;
         } catch (error) {
             availabilityMessage.textContent = error.message || "Could not update availability.";
@@ -220,6 +224,7 @@ $_SESSION["profile_csrf_token"] = $csrfToken;
     const requestActionMessage = document.getElementById("requestActionMessage");
     let dispatchedRequests = [];
     let interruptionAssignments = [];
+    let branchJobs = [];
     let interruptionActionBusy = false;
     let requestMapLayer = null;
     let technicianMap = null;
@@ -229,20 +234,20 @@ $_SESSION["profile_csrf_token"] = $csrfToken;
         (request.status === "pending" && request.technicianWorkStatus === "completed");
     const activeSubscriptionRequestCount = () =>
         dispatchedRequests.filter(isActiveSubscriptionRequest).length;
-    const activeInterruptionCount = () => interruptionAssignments.filter(report => report.status !== 'resolved').length;
+    const activeInterruptionCount = () => interruptionAssignments.filter(report => !report.branch && report.status !== 'resolved').length + branchJobs.filter(job=>job.status!=='returned').length;
 
     function interruptionCards(resolved) {
         const labels = { assigned: 'Awaiting your response', accepted: 'Accepted', en_route: 'On route',
             awaiting_confirmation: 'Awaiting subscriber confirmation', resolved: 'Resolved' };
-        return interruptionAssignments.filter(report => (report.status === 'resolved') === resolved).map(report => `
+        return interruptionAssignments.filter(report => !report.branch && (report.status === 'resolved') === resolved).map(report => `
             <div class="event" id="interruption-assignment-${escapeHtml(report.id)}">
                 <strong>Interruption #${escapeHtml(report.id)} · ${escapeHtml(labels[report.status] || report.status)}</strong>
                 <p>${escapeHtml(report.full_name)} · ${escapeHtml(report.connection_id)}<br>
                     ${escapeHtml(report.address)}, ${escapeHtml(report.barangay)}<br>
                     ${escapeHtml(report.phone)} · Assigned ${escapeHtml(report.assigned_at || 'recently')}<br>
                     ${report.status === 'awaiting_confirmation'
-                        ? `Repair marked complete. Only the subscriber can confirm restoration. Automatic confirmation is due ${escapeHtml(report.confirmation_due_at)} (server time).`
-                        : resolved ? (report.resolution_method === 'automatic' ? 'Automatically confirmed after five hours without a subscriber response.' : 'Restoration confirmed by the subscriber.') : ''}
+                        ? (report.clusterRestoration ? `Cluster restoration confirmations: ${Number(report.clusterRestoration.confirmed)} / ${Number(report.clusterRestoration.required)}. Automatic confirmation waits for this threshold.` : `Repair marked complete. Only the subscriber can confirm restoration. Automatic confirmation is due ${escapeHtml(report.confirmation_due_at)} (server time).`)
+                        : resolved ? (report.resolution_method === 'automatic' ? 'Automatically confirmed after the confirmation deadline without a subscriber response.' : 'Restoration confirmed by the subscriber.') : ''}
                 </p>
                 <div class="subscription-request-actions">
                     ${report.status === 'assigned' ? `
@@ -251,6 +256,7 @@ $_SESSION["profile_csrf_token"] = $csrfToken;
                     ` : ''}
                     ${report.status === 'accepted' ? `<button class="btn btn-primary" type="button" data-interruption-action="en_route" data-interruption-id="${escapeHtml(report.id)}">Mark on route</button>` : ''}
                     ${report.status === 'en_route' ? `<button class="btn btn-primary" type="button" data-interruption-action="complete" data-interruption-id="${escapeHtml(report.id)}">Mark repair complete</button>` : ''}
+                    ${report.status === 'awaiting_confirmation' ? `<button class="btn btn-primary" type="button" data-ticket-completion-sms="interruption:${Number(report.id)}">Send completion SMS</button>` : ''}
                     ${['accepted','en_route'].includes(report.status) ? `<button class="btn btn-outline" type="button" data-interruption-action="not_completed" data-interruption-id="${escapeHtml(report.id)}">Cannot complete</button>` : ''}
                     <a class="btn btn-outline" href="interruptions.php?report=${encodeURIComponent(report.id)}">View report</a>
                 </div>
@@ -266,7 +272,7 @@ $_SESSION["profile_csrf_token"] = $csrfToken;
             note = window.prompt(action === 'decline' ? 'Why are you declining this repair?' : 'Why could this repair not be completed?');
             if (!note?.trim()) return;
         }
-        if (action === 'complete' && !window.confirm('Mark the repair complete and start the subscriber’s five-hour confirmation window? The connection stays offline until confirmation.')) return;
+        if (action === 'complete' && !window.confirm('Mark the repair complete and start the subscriber’s configured restoration confirmation window? The connection stays offline until confirmation.')) return;
         interruptionActionBusy = true;
         button.disabled = true;
         try {
@@ -278,6 +284,7 @@ $_SESSION["profile_csrf_token"] = $csrfToken;
             const result = await response.json();
             if (!response.ok || !result.ok) throw new Error(result.error || 'Could not update the interruption assignment.');
             interruptionAssignments = result.reports || [];
+            branchJobs = result.branchJobs || [];
             renderAssignedJobs();
             document.getElementById('statJobs').textContent = activeJobs + activeSubscriptionRequestCount() + activeInterruptionCount();
             requestActionMessage.textContent = action === 'complete' ? 'Repair complete; waiting for subscriber confirmation.' : 'Interruption assignment updated.';
@@ -352,6 +359,7 @@ $_SESSION["profile_csrf_token"] = $csrfToken;
                                 Mark complete
                             </button>
                         ` : ""}
+                        ${request.technicianWorkStatus === 'completed' ? `<button class="btn btn-primary" type="button" data-ticket-completion-sms="subscription:${Number(request.id)}">Send completion SMS</button>` : ''}
                         <button class="btn btn-outline" type="button"
                                 data-show-incomplete-form="${request.id}">
                             Mark not complete
@@ -387,6 +395,7 @@ $_SESSION["profile_csrf_token"] = $csrfToken;
         ).map((request) => `
             <div class="event" id="subscription-request-${escapeHtml(request.id)}"
                  data-completed-request="${escapeHtml(request.id)}">
+                <button class="btn btn-primary" type="button" data-ticket-completion-sms="subscription:${Number(request.id)}">Send completion SMS</button>
                 <strong>Subscription request #${escapeHtml(request.id)} · Approved</strong>
                 <p>${escapeHtml(request.name)} · ${escapeHtml(request.plan)}<br>
                     ${escapeHtml(request.address)}, ${escapeHtml(request.barangay)} · ${escapeHtml(request.status)}<br>
@@ -396,7 +405,7 @@ $_SESSION["profile_csrf_token"] = $csrfToken;
                 </p>
             </div>
         `);
-        jobList.innerHTML = [...interruptionCards(false), ...activeJobItems, ...assignedRequestItems].join("") ||
+        jobList.innerHTML = [window.GeoNetNapBranches.cards(branchJobs), ...interruptionCards(false), ...activeJobItems, ...assignedRequestItems].join("") ||
             "<p class='side-meta'>No jobs, subscription requests, or interruption repairs assigned.</p>";
         ticketLogList.innerHTML = [...interruptionCards(true), ...completedJobItems, ...completedRequestItems].join("") ||
             "<p class='side-meta'>No completed work has been logged.</p>";
@@ -569,6 +578,7 @@ $_SESSION["profile_csrf_token"] = $csrfToken;
         if (!interruptionsResponse.ok || !interruptionsResult.ok) throw new Error(interruptionsResult.error || 'Could not load interruption assignments.');
         dispatchedRequests = result.requests;
         interruptionAssignments = interruptionsResult.reports || [];
+        branchJobs = interruptionsResult.branchJobs || [];
         document.getElementById("statJobs").textContent =
             activeJobs + activeSubscriptionRequestCount() + activeInterruptionCount();
         renderAssignedJobs();
@@ -578,6 +588,12 @@ $_SESSION["profile_csrf_token"] = $csrfToken;
             `<p class="side-meta">${error.message || "Could not load dispatched requests."}</p>`;
     }
 
+    window.addEventListener('geonet:branch-assigned',async()=>{
+        const response=await fetch('api/interruptions.php',{credentials:'same-origin'});const result=await response.json();
+        if(!response.ok||!result.ok){requestActionMessage.textContent=result.error||'Could not refresh NAP jobs.';return;}
+        interruptionAssignments=result.reports||[];branchJobs=result.branchJobs||[];renderAssignedJobs();
+        document.getElementById('statJobs').textContent=activeJobs+activeSubscriptionRequestCount()+activeInterruptionCount();
+    });
     window.setInterval(async () => {
         if (document.hidden || interruptionActionBusy || jobList.querySelector('textarea:focus') ||
             Array.from(jobList.querySelectorAll('textarea')).some(field => field.value.trim())) return;
@@ -587,8 +603,9 @@ $_SESSION["profile_csrf_token"] = $csrfToken;
             if (!response.ok || !result.ok) throw new Error(result.error || 'Could not refresh interruption assignments.');
             if (interruptionActionBusy || jobList.querySelector('textarea:focus') ||
                 Array.from(jobList.querySelectorAll('textarea')).some(field => field.value.trim())) return;
-            if (JSON.stringify(interruptionAssignments) === JSON.stringify(result.reports || [])) return;
+            if (JSON.stringify([interruptionAssignments,branchJobs]) === JSON.stringify([result.reports || [],result.branchJobs || []])) return;
             interruptionAssignments = result.reports || [];
+            branchJobs = result.branchJobs || [];
             renderAssignedJobs();
             document.getElementById('statJobs').textContent = activeJobs + activeSubscriptionRequestCount() + activeInterruptionCount();
         } catch (error) {
@@ -636,9 +653,9 @@ $_SESSION["profile_csrf_token"] = $csrfToken;
     });
     G.coverageAreas.forEach((area) => {
         L.polygon(area.coordinates, {
-            color: "#7b4cc2",
+            color: "#2563eb",
             weight: 2,
-            fillColor: "#8f63d2",
+            fillColor: "#3b82f6",
             fillOpacity: 0.2
         }).addTo(technicianMap).bindTooltip(area.name);
     });
@@ -663,7 +680,7 @@ $_SESSION["profile_csrf_token"] = $csrfToken;
             })
         }).addTo(technicianMap).bindPopup(
             `<strong>${escapeHtml(subscriber.name)}</strong><br>${escapeHtml(subscriber.id)}<br>` +
-            `${escapeHtml(subscriber.barangay)}<br>${escapeHtml(subscriber.status)}`
+            `${escapeHtml(subscriber.barangay)}<br>NAP box: ${escapeHtml(subscriber.napBox || "Not assigned")}<br>${escapeHtml(subscriber.status)}`
         );
     });
     jobs.forEach((j) => {
@@ -675,16 +692,6 @@ $_SESSION["profile_csrf_token"] = $csrfToken;
     });
     requestMapLayer = L.layerGroup().addTo(technicianMap);
     renderAssignedRequestMap();
-
-    function showTechnicianView(viewName) {
-        const view = ["jobs", "logs", "profile"].includes(viewName) ? viewName : "jobs";
-        document.querySelectorAll(".content > .view").forEach((section) => {
-            section.classList.toggle("active", section.id === `view-${view}`);
-        });
-        document.querySelectorAll("[data-tech-view]").forEach((link) => {
-            link.classList.toggle("active", link.dataset.techView === view);
-        });
-    }
 
     function focusSubscriptionRequestFromHash() {
         const match = location.hash.match(/^#subscription-request-(\d+)$/);
@@ -703,19 +710,10 @@ $_SESSION["profile_csrf_token"] = $csrfToken;
         }
     }
 
-    document.querySelectorAll("[data-tech-view]").forEach((link) => {
-        link.addEventListener("click", (event) => {
-            event.preventDefault();
-            history.replaceState(null, "", link.getAttribute("href"));
-            showTechnicianView(link.dataset.techView);
-        });
-    });
     window.addEventListener("hashchange", () => {
-        const isRequestLink = /^#subscription-request-\d+$/.test(location.hash);
-        showTechnicianView(isRequestLink ? "jobs" : location.hash.slice(1));
         focusSubscriptionRequestFromHash();
     });
-    showTechnicianView(location.hash.slice(1));
+    focusSubscriptionRequestFromHash();
 
     const profileForm = document.getElementById("profileForm");
     const profileMessage = document.getElementById("profileMessage");
@@ -768,7 +766,10 @@ $_SESSION["profile_csrf_token"] = $csrfToken;
 })();
 </script>
 <script src="assets/profile-password.js?v=<?php echo (int) filemtime(__DIR__ . "/assets/profile-password.js"); ?>"></script>
+<script src="assets/ticket-completion-sms.js?v=<?php echo filemtime(__DIR__.'/assets/ticket-completion-sms.js'); ?>" data-ticket-sms-csrf="<?php echo htmlspecialchars($csrfToken); ?>"></script>
 <script src="assets/notifications.js?v=<?php echo (int) filemtime(__DIR__ . "/assets/notifications.js"); ?>"></script>
+<script src="assets/movable-navigation.js?v=<?php echo filemtime(__DIR__ . '/assets/movable-navigation.js'); ?>" data-account="<?php echo (int) ($_SESSION['user_id'] ?? 0); ?>"></script>
 <script src="assets/accessibility.js?v=<?php echo filemtime(__DIR__ . "/assets/accessibility.js"); ?>"></script>
+<?php require __DIR__.'/includes/mock-banner.php'; ?>
 </body>
 </html>

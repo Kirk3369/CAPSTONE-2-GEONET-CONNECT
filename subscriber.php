@@ -23,6 +23,7 @@ $_SESSION["profile_csrf_token"] = $csrfToken;
     <link rel="stylesheet" href="assets/vendor/leaflet/leaflet.css">
     <link rel="stylesheet" href="assets/app.css?v=<?php echo (int) filemtime(__DIR__ . "/assets/app.css"); ?>">
     <link rel="stylesheet" href="assets/design-system.css?v=<?php echo filemtime(__DIR__ . "/assets/design-system.css"); ?>">
+<?php require __DIR__.'/includes/mock-context.php'; ?>
 </head>
 <body>
 <div class="app">
@@ -30,7 +31,7 @@ $_SESSION["profile_csrf_token"] = $csrfToken;
         <div class="brand">
             <div class="brand-icon"><i class="fa-solid fa-wifi"></i></div>
             <div>
-                <h1>My connection</h1>
+                <h1>GeoNet Connect</h1>
                 <p>Subscriber portal</p>
             </div>
         </div>
@@ -38,12 +39,14 @@ $_SESSION["profile_csrf_token"] = $csrfToken;
             <a class="nav-item" data-subscriber-view="profile" href="#profile"><i class="fa-solid fa-id-card"></i> Profile</a>
             <a class="nav-item" data-subscriber-view="account" href="#account"><i class="fa-solid fa-house"></i> My account</a>
             <a class="nav-item" href="interruptions.php"><i class="fa-solid fa-wrench"></i> My interruption reports</a>
+            <a class="nav-item" href="announcements.php"><i class="fa-solid fa-bullhorn"></i> Announcements</a>
         </nav>
         <div class="sidebar-foot">San Miguel, Iloilo · R-Link</div>
     </aside>
     <div class="main">
         <header class="topbar">
             <div>
+                <span class="portal-label">Subscriber portal</span>
                 <h2>Account overview</h2>
                 <p class="topbar-sub">Your plan, status, and nearby network notices</p>
             </div>
@@ -370,9 +373,9 @@ $_SESSION["profile_csrf_token"] = $csrfToken;
         window.addGeoNetMapLegend(subMap, subscriberLegendItems);
         G.coverageAreas.forEach((area) => {
             L.polygon(area.coordinates, {
-                color: "#7b4cc2",
+                color: "#2563eb",
                 weight: 2,
-                fillColor: "#8f63d2",
+                fillColor: "#3b82f6",
                 fillOpacity: 0.2
             }).addTo(subMap).bindTooltip(area.name);
         });
@@ -384,7 +387,7 @@ $_SESSION["profile_csrf_token"] = $csrfToken;
                 .addTo(subMap)
                 .bindPopup(
                     `<strong>${escapeHtml(connection.name)} · ${escapeHtml(connection.id)}</strong><br>` +
-                    `${escapeHtml(connection.plan)}<br>${escapeHtml(connection.status)}`
+                    `${escapeHtml(connection.plan)}<br>NAP box: ${escapeHtml(connection.napBox || "Not assigned")}<br>${escapeHtml(connection.status)}`
                 );
         });
         if (ownMapSubscribers.length > 1) {
@@ -560,9 +563,9 @@ $_SESSION["profile_csrf_token"] = $csrfToken;
             }).addTo(connectionMap);
             G.coverageAreas.forEach((area) => {
                 L.polygon(area.coordinates, {
-                    color: "#7b4cc2",
+                    color: "#2563eb",
                     weight: 2,
-                    fillColor: "#8f63d2",
+                    fillColor: "#3b82f6",
                     fillOpacity: 0.2
                 }).addTo(connectionMap).bindTooltip(area.name);
             });
@@ -751,6 +754,8 @@ $_SESSION["profile_csrf_token"] = $csrfToken;
 </script>
 <script src="assets/profile-password.js?v=<?php echo (int) filemtime(__DIR__ . "/assets/profile-password.js"); ?>"></script>
 <script src="assets/notifications.js?v=<?php echo (int) filemtime(__DIR__ . "/assets/notifications.js"); ?>"></script>
+<script src="assets/movable-navigation.js?v=<?php echo filemtime(__DIR__ . '/assets/movable-navigation.js'); ?>" data-account="<?php echo (int) ($_SESSION['user_id'] ?? 0); ?>"></script>
 <script src="assets/accessibility.js?v=<?php echo filemtime(__DIR__ . "/assets/accessibility.js"); ?>"></script>
+<?php require __DIR__.'/includes/mock-banner.php'; ?>
 </body>
 </html>

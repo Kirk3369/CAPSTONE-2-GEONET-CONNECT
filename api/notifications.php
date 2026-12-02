@@ -39,9 +39,9 @@ try {
             $activity = array_values(array_filter($activity, static function ($item) {
                 $subscriptionTitles = ['New subscription request', 'Additional connection request',
                     'Technician accepted a request', 'Technician declined a request', 'Service assignment updated'];
-                return !($item['type'] === 'service' && ($item['link'] === 'interruptions.php' || in_array($item['title'], $subscriptionTitles, true)));
+                return !($item['type'] === 'service' && ($item['link'] === 'interruptions.php' || str_starts_with($item['title'],'NAP branch ') || in_array($item['title'], $subscriptionTitles, true)));
             }));
-            $activity = array_merge($activity, geonet_interruption_activity($userId), geonet_subscription_activity($userId));
+            $activity = array_merge($activity, geonet_interruption_activity($userId), geonet_subscription_activity($userId), geonet_nap_branch_activity($userId));
             $assignmentTechnicians = $pdo->query("SELECT t.id, t.full_name, t.availability FROM technicians t
                 JOIN users u ON u.id = t.user_id WHERE u.role = 'technician' AND u.is_active = 1 ORDER BY t.full_name")->fetchAll();
             $outages = $pdo->prepare(

@@ -14,6 +14,12 @@
 
 Requests require a valid HMAC-SHA256 signature and a timestamp within five minutes; keep the phone and server clocks synchronized. Retries are deduplicated by device and incoming message ID. Reports from numbers that do not match the connection are rejected. The local simulator remains available on localhost. Mock mode affects outgoing sends only; signed incoming reports still update connection status while SMS is enabled.
 
+The administrator map groups six or more distinct active reporting connections in the same barangay into a report-based outage cluster. An unconfigured NAP with six or more of those connections is highlighted as a suspected location. With saved NAP connections, the system instead localizes branches where all occupied subscriber connections and downstream branches report down, excluding unused and upstream slots. Repeat DOWN texts count once; restored connections stop counting. See [Report-based outage localization](maintenance-analytics.md#report-based-outage-localization) for the assignment rules and map controls.
+
 No live send or webhook registration is performed automatically. Credentials stay in server settings and are not returned by the settings API. Protect database access and use HTTPS when entering credentials on a hosted installation.
 
+Technicians can now submit completion notices from Completion SMS after finishing assigned work. The preview shows whether sending is mock or live; mode changes require a fresh preview. Messages use registered recipients and appear in the existing SMS delivery history with context `completion`. Repeated sends for the same completion and recipient are blocked, while definite provider rejections may be retried. Unknown or interrupted submissions require checking the SMSGate dashboard; there is no automatic retry. See [Maintenance and analytics](maintenance-analytics.md#technician-completion-sms) for eligible assignments and confirmation behavior.
+
 Official documentation: https://docs.sms-gate.app/getting-started/public-cloud-server/ and https://docs.sms-gate.app/features/webhooks/
+
+System mock mode in Admin Settings runs the existing SMS inbox, outgoing SMS and completion SMS workflows against a private temporary copy. Carrier sending is forced off in that environment. Use the mock inbox simulator for incoming test reports; actual gateway webhooks continue updating the live system. Exiting system mock mode discards its SMS logs and all other test changes.

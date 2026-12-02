@@ -1,0 +1,6 @@
+.topology-table { min-width: 1000px; width: 100%; }
+.topology-table select { min-width: 140px; }
+.topology-table input[type=number] { width: 80px; }
+.topology-table td { vertical-align: top; }
+.topology-capacity-over { color: #b42318; font-weight: 700; }
+.topology-table small { display: block; margin-top: 6px; }

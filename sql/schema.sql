@@ -4,8 +4,13 @@
 SET NAMES utf8mb4;
 SET FOREIGN_KEY_CHECKS = 0;
 
+DROP TABLE IF EXISTS report_cluster_members;
+DROP TABLE IF EXISTS report_cluster_incidents;
+DROP TABLE IF EXISTS nap_branch_members;
+DROP TABLE IF EXISTS nap_branch_jobs;
 DROP TABLE IF EXISTS notification_item_clears;
 DROP TABLE IF EXISTS maintenance_work_orders;
+DROP TABLE IF EXISTS nap_topology;
 DROP TABLE IF EXISTS login_attempts;
 DROP TABLE IF EXISTS sms_logs;
 DROP TABLE IF EXISTS app_settings;

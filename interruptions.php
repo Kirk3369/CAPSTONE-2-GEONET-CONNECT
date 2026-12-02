@@ -22,6 +22,7 @@ $navigation = [
     'subscriber' => [['subscriber.php#profile','fa-id-card','Profile'],
         ['subscriber.php#account','fa-house','My account'], ['interruptions.php','fa-wrench','My interruption reports']],
 ][$role];
+$navigation[] = ['announcements.php','fa-bullhorn','Announcements'];
 $description = $role === 'admin' ? 'Assign technicians and follow subscriber repair progress.'
     : ($role === 'technician' ? 'Manage assigned repairs and request subscriber confirmation.' : 'Track repairs and confirm when your connection is restored.');
 ?>
@@ -35,6 +36,7 @@ $description = $role === 'admin' ? 'Assign technicians and follow subscriber rep
     <link rel="stylesheet" href="assets/app.css?v=<?php echo (int) filemtime(__DIR__ . '/assets/app.css'); ?>">
     <link rel="stylesheet" href="assets/reports.css?v=<?php echo (int) filemtime(__DIR__ . '/assets/reports.css'); ?>">
     <link rel="stylesheet" href="assets/design-system.css?v=<?php echo filemtime(__DIR__ . "/assets/design-system.css"); ?>">
+<?php require __DIR__.'/includes/mock-context.php'; ?>
 </head>
 <body>
 <div class="app reports-portal">
@@ -90,7 +92,7 @@ $description = $role === 'admin' ? 'Assign technicians and follow subscriber rep
                     <button id="reportsRefresh" type="button" class="btn btn-outline"><i class="fa-solid fa-rotate" aria-hidden="true"></i> Refresh reports</button>
                 </div>
                 <details class="reports-policy"><summary><i class="fa-regular fa-clock" aria-hidden="true"></i> How restoration confirmation works</summary>
-                    <p>After a technician marks a repair complete, the connection stays offline until the subscriber confirms restoration or the five-hour response window expires. Reporting that it is still down cancels the countdown.</p>
+                    <p>After technician completion, subscribers can confirm restoration or report that their connection is still down. Report clusters require five distinct subscriber confirmations, or every affected subscriber when fewer than five. Automatic confirmation waits until this threshold is met; other individual repairs use the configured response window.</p>
                 </details>
                 <p id="reportsWorker" class="side-meta" role="status"></p>
             </section>
@@ -102,8 +104,15 @@ $description = $role === 'admin' ? 'Assign technicians and follow subscriber rep
 <script>
 window.geonetReports = <?php echo json_encode(['role' => $role, 'csrfToken' => $_SESSION['profile_csrf_token']], JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT); ?>;
 </script>
+<script src="assets/nap-branches.js?v=<?php echo filemtime(__DIR__.'/assets/nap-branches.js'); ?>" data-csrf="<?php echo htmlspecialchars($_SESSION['profile_csrf_token']); ?>"></script>
+<?php if($role==='technician'): ?>
+<link rel="stylesheet" href="assets/ticket-completion-sms.css">
+<script src="assets/ticket-completion-sms.js?v=<?php echo filemtime(__DIR__.'/assets/ticket-completion-sms.js'); ?>" data-ticket-sms-csrf="<?php echo htmlspecialchars($_SESSION['profile_csrf_token']); ?>"></script>
+<?php endif; ?>
 <script src="assets/interruptions.js?v=<?php echo (int) filemtime(__DIR__ . '/assets/interruptions.js'); ?>"></script>
 <script src="assets/notifications.js?v=<?php echo (int) filemtime(__DIR__ . '/assets/notifications.js'); ?>"></script>
+<script src="assets/movable-navigation.js?v=<?php echo filemtime(__DIR__ . '/assets/movable-navigation.js'); ?>" data-account="<?php echo (int) ($_SESSION['user_id'] ?? 0); ?>"></script>
 <script src="assets/accessibility.js?v=<?php echo filemtime(__DIR__ . "/assets/accessibility.js"); ?>"></script>
+<?php require __DIR__.'/includes/mock-banner.php'; ?>
 </body>
 </html>

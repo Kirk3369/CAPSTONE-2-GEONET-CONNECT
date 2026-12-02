@@ -1,6 +1,7 @@
 <?php
 
-session_start();
+require_once __DIR__.'/includes/auth.php';
+if(geonet_system_mock_enabled()) geonet_stop_system_mock();
 
 session_unset();
 

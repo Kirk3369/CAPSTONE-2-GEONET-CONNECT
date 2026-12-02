@@ -11,6 +11,7 @@
         assignedOutage: '<span><i class="map-legend-marker offline"></i>Assigned outage</span>',
         outageActive: '<span><i class="map-legend-area outage-active"></i>Active outage</span>',
         outageResolved: '<span><i class="map-legend-area outage-resolved"></i>Resolved outage</span>',
+        reportCluster: '<span><i class="map-legend-marker offline"></i>Report cluster / suspected NAP (!)</span>',
         request: '<span><i class="map-legend-marker request"></i>Subscription request</span>',
         coverage: '<span><i class="map-legend-area coverage"></i>Coverage area</span>'
     };

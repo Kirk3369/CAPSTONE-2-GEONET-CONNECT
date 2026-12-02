@@ -57,6 +57,7 @@ if ($_SERVER["REQUEST_METHOD"] === "POST") {
     <link rel="stylesheet" href="assets/vendor/fontawesome/css/all.min.css">
     <link rel="stylesheet" href="assets/vendor/leaflet/leaflet.css">
     <link rel="stylesheet" href="assets/design-system.css?v=<?php echo filemtime(__DIR__ . "/assets/design-system.css"); ?>">
+<?php require __DIR__.'/includes/mock-context.php'; ?>
 </head>
 <body>
 <div class="login-container signup-container">
@@ -222,9 +223,9 @@ if ($_SERVER["REQUEST_METHOD"] === "POST") {
         const label = L.DomUtil.create("span");
         label.textContent = area.name;
         L.polygon(area.coordinates, {
-            color: "#7b4cc2",
+            color: "#2563eb",
             weight: 2,
-            fillColor: "#8f63d2",
+            fillColor: "#3b82f6",
             fillOpacity: 0.2
         }).addTo(map).bindTooltip(label);
     });
@@ -487,5 +488,6 @@ if ($_SERVER["REQUEST_METHOD"] === "POST") {
 </script>
 <?php endif; ?>
 <script src="assets/accessibility.js?v=<?php echo filemtime(__DIR__ . "/assets/accessibility.js"); ?>"></script>
+<?php require __DIR__.'/includes/mock-banner.php'; ?>
 </body>
 </html>

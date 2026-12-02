@@ -1,0 +1,7 @@
+.report-clusters-panel { margin-bottom: 20px; }
+.report-cluster-list { display: grid; grid-template-columns: repeat(auto-fit,minmax(min(100%,320px),1fr)); gap: 16px; }
+.report-cluster-card { border: 1px solid #efc3bd; border-left: 4px solid #b42318; border-radius: 8px; padding: 16px; overflow-wrap: anywhere; }
+.report-cluster-card h4 { margin: 0 0 12px; }
+.report-cluster-card li { margin: 8px 0; }
+.report-cluster-card .btn { margin-top: 4px; }
+.report-cluster-pin { border: 2px solid white; border-radius: 50% 50% 50% 0; transform-origin: center; background: #b42318; color: white; text-align: center; font: bold 22px/26px sans-serif; box-shadow: 0 2px 7px #0005; }

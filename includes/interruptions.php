@@ -35,6 +35,8 @@ function geonet_ensure_interruption_schema()
         CONSTRAINT fk_interruption_event FOREIGN KEY (interruption_id) REFERENCES service_interruptions(id) ON DELETE CASCADE
     ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci");
     geonet_ensure_notifications_schema();
+    geonet_ensure_nap_topology();
+    geonet_ensure_cluster_restoration();
     $ready = true;
 }
 
@@ -47,9 +49,9 @@ function geonet_interruption_event($id, $event, $userId = null, $note = '')
 function geonet_interruption_notify($report, $subscriber, $title, $message)
 {
     $message = $subscriber['public_id'] . ': ' . $message;
-    geonet_notify_role('admin', 'service', $title, $message, 'interruptions.php');
+    if (empty($report['_branch_job_id'])) geonet_notify_role('admin', 'service', $title, $message, 'interruptions.php');
     geonet_notify_user($subscriber['user_id'] ?? null, 'service', $title, $message, 'interruptions.php');
-    if (!empty($report['assigned_technician_id'])) {
+    if (empty($report['_branch_job_id']) && !empty($report['assigned_technician_id'])) {
         $q = geonet_pdo()->prepare('SELECT user_id FROM technicians WHERE id = ?');
         $q->execute([$report['assigned_technician_id']]);
         geonet_notify_user($q->fetchColumn(), 'service', $title, $message, 'interruptions.php');
@@ -60,6 +62,8 @@ function geonet_interruption_notify($report, $subscriber, $title, $message)
 function geonet_close_interruption($report, $subscriber, $method, $actor = null)
 {
     $pdo = geonet_pdo();
+    geonet_report_clusters();
+    if ($method === 'automatic' && geonet_cluster_holds_automatic_restoration($report['id'])) return false;
     $pdo->prepare("UPDATE service_interruptions SET status = 'resolved', active_subscriber_id = NULL,
         resolved_at = NOW(), confirmation_due_at = NULL, resolution_method = ? WHERE id = ?")
         ->execute([$method, $report['id']]);
@@ -67,7 +71,9 @@ function geonet_close_interruption($report, $subscriber, $method, $actor = null)
     $automatic = $method === 'automatic';
     geonet_interruption_event($report['id'], $automatic ? 'auto_confirmed' : 'subscriber_confirmed', $actor, $method);
     geonet_interruption_notify($report, $subscriber, $automatic ? 'Restoration automatically confirmed' : 'Restoration confirmed',
-        $automatic ? 'Automatically closed five hours after technician completion without a subscriber response.' : 'The subscriber confirmed that the connection is restored.');
+        $automatic ? 'Automatically closed after the restoration confirmation deadline without a subscriber response.' : 'The subscriber confirmed that the connection is restored.');
+    geonet_report_clusters();
+    return true;
 }
 
 // Called only after the SMS processor has verified the registered sender and locked the subscriber.
@@ -90,6 +96,7 @@ function geonet_interruption_sms($subscriber, $command, $source = "simulation")
     } elseif ($report['status'] === 'awaiting_confirmation') {
         geonet_reopen_interruption($report, $subscriber, $subscriber['user_id'] ?? null, 'Subscriber reported DOWN by SMS.');
     }
+    geonet_report_clusters();
 }
 
 function geonet_reopen_interruption($report, $subscriber, $actor, $note)
@@ -120,16 +127,28 @@ function geonet_interruption_lock($id)
     return [$report, $subscriber];
 }
 
-function geonet_interruption_action($id, $role, $userId, $action, $input = [])
+function geonet_interruption_action($id, $role, $userId, $action, $input = [], $branchJobId = null)
 {
     $id = filter_var($id, FILTER_VALIDATE_INT);
     $userId = filter_var($userId, FILTER_VALIDATE_INT);
     if (!$id || !$userId) throw new InvalidArgumentException('Invalid interruption or account.');
     geonet_ensure_interruption_schema();
     $pdo = geonet_pdo();
-    $pdo->beginTransaction();
+    geonet_ensure_nap_branches();
+    $ownsTransaction = !$pdo->inTransaction();
+    if ($ownsTransaction) $pdo->beginTransaction();
     try {
+        if ($ownsTransaction && $role !== 'subscriber') $pdo->query("SELECT id FROM network_assets WHERE asset_type='nap' ORDER BY id FOR UPDATE")->fetchAll();
+        $contexts = $branchJobId === null && $role !== 'subscriber' ? geonet_nap_branch_contexts() : [];
         [$report, $subscriber] = geonet_interruption_lock($id);
+        if ($branchJobId !== null) {
+            $member=$pdo->prepare('SELECT report_id FROM nap_branch_members WHERE report_id=? AND job_id=?');
+            $member->execute([$id,$branchJobId]);
+            if (!$member->fetchColumn()) throw new InvalidArgumentException('This report does not belong to the NAP branch job.');
+            $report['_branch_job_id']=$branchJobId;
+        } elseif ($role !== 'subscriber' && isset($contexts[(int)$report['subscriber_id']])) {
+            throw new InvalidArgumentException('This report belongs to a centralized branch outage. Assign or update the repair on its NAP box.');
+        }
         if ($report['status'] === 'resolved') throw new InvalidArgumentException('This interruption is already resolved.');
         if ($role === 'admin' && $action === 'assign') {
             if (!in_array($report['status'], ['reported','assigned','accepted','en_route'], true)) {
@@ -161,8 +180,9 @@ function geonet_interruption_action($id, $role, $userId, $action, $input = [])
             if (isset($transitions[$action])) {
                 if ($status !== $transitions[$action][0]) throw new InvalidArgumentException('Refresh the page; this work status is no longer available.');
                 if ($action === 'complete') {
+                    $confirmationMinutes=geonet_restoration_confirmation_minutes();
                     $pdo->prepare("UPDATE service_interruptions SET status = 'awaiting_confirmation', completed_at = NOW(),
-                        confirmation_due_at = DATE_ADD(NOW(), INTERVAL 5 HOUR) WHERE id = ?")->execute([$id]);
+                        confirmation_due_at = DATE_ADD(NOW(), INTERVAL ? MINUTE) WHERE id = ?")->execute([$confirmationMinutes,$id]);
                     // Technician completion alone never marks the subscriber online.
                     $pdo->prepare("UPDATE subscribers SET status = 'offline' WHERE id = ?")->execute([$subscriber['id']]);
                 } else {
@@ -170,7 +190,7 @@ function geonet_interruption_action($id, $role, $userId, $action, $input = [])
                 }
                 geonet_interruption_event($id, $action === 'complete' ? 'technician_completed' : $action, $userId);
                 geonet_interruption_notify($report, $subscriber, $action === 'complete' ? 'Please confirm your connection' : 'Repair progress updated',
-                    $action === 'complete' ? 'The technician marked the repair complete. Confirm restoration or report that it is still down within five hours. Otherwise restoration is automatically confirmed.' : 'Technician status: ' . $transitions[$action][1] . '.');
+                    $action === 'complete' ? 'The technician marked the repair complete. Confirm restoration or report that it is still down within '.$confirmationMinutes.' minutes of completion. '.(geonet_cluster_holds_automatic_restoration($id)?'This outage cluster requires five distinct subscriber confirmations, or all affected subscribers when fewer than five. Automatic confirmation waits until that threshold is met.':'Otherwise restoration is automatically confirmed.') : 'Technician status: ' . $transitions[$action][1] . '.');
             } elseif (($action === 'decline' && $status === 'assigned') || ($action === 'not_completed' && in_array($status, ['accepted','en_route'], true))) {
                 $note = $input['note'] ?? '';
                 if (!is_string($note) || trim($note) === '' || strlen($note) > 2000) throw new InvalidArgumentException('Enter a reason of up to 2,000 bytes.');
@@ -188,9 +208,9 @@ function geonet_interruption_action($id, $role, $userId, $action, $input = [])
                 geonet_reopen_interruption($report, $subscriber, $userId, 'Subscriber selected still down in the portal.');
             }
         } else throw new InvalidArgumentException('Your account cannot perform this action.');
-        $pdo->commit();
+        if ($ownsTransaction) $pdo->commit();
     } catch (Throwable $e) {
-        if ($pdo->inTransaction()) $pdo->rollBack();
+        if ($ownsTransaction && $pdo->inTransaction()) $pdo->rollBack();
         throw $e;
     }
 }
@@ -199,16 +219,16 @@ function geonet_expire_interruption_confirmations()
 {
     geonet_ensure_interruption_schema();
     $pdo = geonet_pdo();
+    geonet_report_clusters();
     $ids = $pdo->query("SELECT id FROM service_interruptions WHERE status = 'awaiting_confirmation'
-        AND confirmation_due_at <= NOW() ORDER BY id LIMIT 100")->fetchAll(PDO::FETCH_COLUMN);
+        AND confirmation_due_at <= NOW() AND NOT EXISTS(SELECT 1 FROM report_cluster_members m JOIN report_cluster_incidents c ON c.id=m.incident_id WHERE m.report_id=service_interruptions.id AND c.state='active') ORDER BY id LIMIT 100")->fetchAll(PDO::FETCH_COLUMN);
     $closed = 0;
     foreach ($ids as $id) {
         $pdo->beginTransaction();
         try {
             [$report, $subscriber] = geonet_interruption_lock($id);
             if ($report['status'] === 'awaiting_confirmation' && $report['confirmation_overdue']) {
-                geonet_close_interruption($report, $subscriber, 'automatic');
-                $closed++;
+                if (geonet_close_interruption($report, $subscriber, 'automatic')) $closed++;
             }
             $pdo->commit();
         } catch (Throwable $e) {
@@ -235,7 +255,12 @@ function geonet_interruption_list($role, $userId)
         {$where} ORDER BY (r.status = 'resolved'), r.id DESC LIMIT 200");
     $q->execute($args);
     $rows = $q->fetchAll();
+    $contexts = geonet_nap_branch_contexts();
     foreach ($rows as &$row) {
+        $clusterQuery=geonet_pdo()->prepare("SELECT m.incident_id FROM report_cluster_members m JOIN report_cluster_incidents c ON c.id=m.incident_id WHERE m.report_id=? AND c.state='active' LIMIT 1");
+        $clusterQuery->execute([$row['id']]);$clusterId=$clusterQuery->fetchColumn();
+        $row['clusterRestoration']=$clusterId?geonet_cluster_confirmation_progress($clusterId):null;
+        $row['branch'] = $row['status'] === 'resolved' ? null : ($contexts[(int)$row['subscriber_id']] ?? null);
         $events = geonet_pdo()->prepare('SELECT event, note, created_at FROM service_interruption_events WHERE interruption_id = ? ORDER BY id DESC LIMIT 20');
         $events->execute([$row['id']]);
         $row['events'] = $events->fetchAll();
@@ -246,7 +271,7 @@ function geonet_interruption_list($role, $userId)
 function geonet_interruption_activity($userId)
 {
     geonet_ensure_interruption_schema();
-    $q = geonet_pdo()->prepare("SELECT r.id AS interruption_id, r.status, r.assigned_technician_id, s.public_id AS connection_id,
+    $q = geonet_pdo()->prepare("SELECT r.id AS interruption_id, r.status, r.assigned_technician_id, r.subscriber_id, s.public_id AS connection_id,
         s.full_name, t.full_name AS technician_name, e.event, e.note,
         DATE_FORMAT(COALESCE(e.created_at, r.reported_at), '%Y-%m-%dT%H:%i:%s') AS created_at
         FROM service_interruptions r JOIN subscribers s ON s.id = r.subscriber_id
@@ -258,6 +283,8 @@ function geonet_interruption_activity($userId)
             (SELECT cleared_at FROM notification_clears WHERE user_id = ?), '1000-01-01 00:00:00'
         ) ORDER BY COALESCE(e.created_at, r.reported_at) DESC, r.id DESC LIMIT 20");
     $q->execute([$userId]);
+    $contexts=geonet_nap_branch_contexts();
+    $rows=array_values(array_filter($q->fetchAll(),fn($row)=>$row['status']==='resolved'||!isset($contexts[(int)$row['subscriber_id']])));
     $labels = ['reported' => 'Needs technician assignment', 'assigned' => 'Awaiting technician response',
         'accepted' => 'Technician accepted', 'en_route' => 'Technician on route',
         'awaiting_confirmation' => 'Awaiting subscriber confirmation', 'resolved' => 'Resolved'];
@@ -267,11 +294,12 @@ function geonet_interruption_activity($userId)
             'title' => 'Interruption report #' . $row['interruption_id'] . ' · ' . $row['full_name'],
             'message' => $row['connection_id'] . ' · ' . ($labels[$row['status']] ?? $row['status']) .
                 ($row['technician_name'] ? ' · ' . $row['technician_name'] : '') .
-                ($row['event'] === 'auto_confirmed' ? ' · Automatically confirmed after five hours' : ''),
+                ($row['event'] === 'auto_confirmed' ? ' · Automatically confirmed after the confirmation deadline' : ''),
             'link' => 'dashboard.php?interruption=' . $row['interruption_id'] . '#dashboard',
             'created_at' => $row['created_at'], 'unread' => 0,
+            'assigned_technician' => $row['assigned_technician_id'] ? ['id'=>(int)$row['assigned_technician_id'],'name'=>$row['technician_name'] ?: 'Assigned technician'] : null,
             'assignment' => in_array($row['status'], ['reported','assigned','accepted','en_route'], true)
                 ? ['kind' => 'interruption', 'id' => (int) $row['interruption_id'], 'assigned' => !empty($row['assigned_technician_id'])] : null,
         ];
-    }, $q->fetchAll());
+    }, $rows);
 }

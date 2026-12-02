@@ -37,10 +37,10 @@ try {
             JOIN users u ON u.id = t.user_id WHERE u.role = 'technician' AND u.is_active = 1 ORDER BY t.full_name")->fetchAll();
     }
     $heartbeat = dirname(__DIR__) . '/runtime/interruption-worker.heartbeat';
-    $local = getenv('RENDER') !== 'true' && in_array($_SERVER['REMOTE_ADDR'] ?? '', ['127.0.0.1','::1'], true);
+    $local = !geonet_system_mock_enabled() && getenv('RENDER') !== 'true' && in_array($_SERVER['REMOTE_ADDR'] ?? '', ['127.0.0.1','::1'], true);
     $workerActive = is_file($heartbeat) && (time() - (int) file_get_contents($heartbeat)) < 90;
     interruption_response(200, ['ok' => true, 'reports' => geonet_interruption_list($role, $userId), 'technicians' => $technicians,
-        'localWorkerExpected' => $local, 'localWorkerActive' => $workerActive]);
+        'branchJobs' => $role === 'subscriber' ? [] : geonet_nap_branch_jobs($role,$userId), 'localWorkerExpected' => $local, 'localWorkerActive' => $workerActive]);
 } catch (InvalidArgumentException $e) {
     interruption_response(422, ['ok' => false, 'error' => $e->getMessage()]);
 } catch (Throwable $e) {

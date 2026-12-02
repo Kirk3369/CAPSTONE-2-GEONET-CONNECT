@@ -6,7 +6,7 @@ if (!headers_sent()) header('Cache-Control: no-store');
 $_SESSION['profile_csrf_token'] = $_SESSION['profile_csrf_token'] ?? bin2hex(random_bytes(32));
 $simulationAllowed = geonet_sms_simulation_allowed();
 $smsConfig = geonet_sms_config();
-$sendSubscribers = !$smsConfig["mock_mode"] ? geonet_pdo()->query("SELECT public_id, full_name, phone FROM subscribers ORDER BY full_name, public_id")->fetchAll() : [];
+$sendSubscribers = (!$smsConfig["mock_mode"] || geonet_system_mock_enabled()) ? geonet_pdo()->query("SELECT public_id, full_name, phone FROM subscribers ORDER BY full_name, public_id")->fetchAll() : [];
 ?>
 <?php if (empty($smsEmbedded)): ?>
 <!DOCTYPE html>
@@ -18,6 +18,7 @@ $sendSubscribers = !$smsConfig["mock_mode"] ? geonet_pdo()->query("SELECT public
     <link rel="stylesheet" href="assets/app.css">
     <link rel="stylesheet" href="assets/sms-inbox.css?v=<?php echo filemtime(__DIR__ . "/assets/sms-inbox.css"); ?>">
     <link rel="stylesheet" href="assets/design-system.css?v=<?php echo filemtime(__DIR__ . "/assets/design-system.css"); ?>">
+<?php require __DIR__.'/includes/mock-context.php'; ?>
 </head>
 <body>
 <?php endif; ?>
@@ -28,10 +29,10 @@ $sendSubscribers = !$smsConfig["mock_mode"] ? geonet_pdo()->query("SELECT public
         <div class="inbox-heading-actions"><span class="mode-pill <?php echo $smsConfig['mock_mode'] ? 'mode-mock' : 'mode-live'; ?>"><?php echo $smsConfig['mock_mode'] ? 'Mock mode' : 'Live SMS'; ?></span><a class="btn btn-outline" href="interruptions.php">View interruptions &rarr;</a></div>
     </header>
     <div class="inbox-workspace">
-    <?php if (!$smsConfig['mock_mode']): ?>
+    <?php if (!$smsConfig['mock_mode'] || geonet_system_mock_enabled()): ?>
     <section class="card panel">
         <span class="inbox-eyebrow">COMPOSE</span><h2>Message subscribers</h2>
-        <p>Send an update through your gateway SIM. Your SMS allowance applies.</p>
+        <p><?php echo geonet_system_mock_enabled()?'Test subscriber SMS sending. Messages are logged inside this mock environment; no carrier SMS is sent.':'Send an update through your gateway SIM. Your SMS allowance applies.'; ?></p>
         <form id="subscriberSmsForm" class="inbox-form">
             <fieldset class="recipient-field"><legend>Recipients</legend>
                 <input id="recipientSearch" type="search" placeholder="Search name, connection ID or phone" aria-label="Search subscribers">
@@ -89,10 +90,12 @@ $sendSubscribers = !$smsConfig["mock_mode"] ? geonet_pdo()->query("SELECT public
 </main>
 <script>
 window.geonetInboxCsrf = <?php echo json_encode($_SESSION['profile_csrf_token'], JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT); ?>;
+window.geonetInboxSystemMock = <?php echo geonet_system_mock_enabled()?'true':'false'; ?>;
 </script>
 <script src="assets/sms-inbox.js?v=<?php echo (int) filemtime(__DIR__ . '/assets/sms-inbox.js'); ?>"></script>
 <?php if (empty($smsEmbedded)): ?>
 <script src="assets/accessibility.js?v=<?php echo filemtime(__DIR__ . "/assets/accessibility.js"); ?>"></script>
+<?php require __DIR__.'/includes/mock-banner.php'; ?>
 </body>
 </html>
 <?php endif; ?>

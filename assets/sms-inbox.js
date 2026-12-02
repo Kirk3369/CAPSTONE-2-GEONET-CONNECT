@@ -91,7 +91,7 @@ document.addEventListener('DOMContentLoaded', () => {
             const ids = selectedIds();
             if (!ids.length) { feedback.textContent = 'Select at least one subscriber.'; return; }
             if (!message.value.trim()) return;
-            if (!window.confirm(`Send this SMS to ${ids.length} selected subscriber(s)? Your SIM allowance or carrier charges apply.`)) return;
+            if (!window.confirm(window.geonetInboxSystemMock ? `Log a test SMS for ${ids.length} subscriber(s)? No carrier message will be sent.` : `Send this SMS to ${ids.length} selected subscriber(s)? Your SIM allowance or carrier charges apply.`)) return;
             const button = document.getElementById('subscriberSmsSend');
             button.disabled = true;
             feedback.textContent = 'Submitting to SMSGate...';
@@ -99,7 +99,7 @@ document.addEventListener('DOMContentLoaded', () => {
                 const response = await fetch('api/sms.php', {
                     method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': 'application/json' },
                     body: JSON.stringify({ action: 'send', context: 'subscribers', subscriberIds: ids,
-                        message: message.value.trim(), expectedMock: false, csrfToken: window.geonetInboxCsrf })
+                        message: message.value.trim(), expectedMock: !!window.geonetInboxSystemMock, csrfToken: window.geonetInboxCsrf })
                 });
                 const data = await response.json();
                 if (!response.ok || !data.ok) throw new Error(data.error || 'Could not submit SMS. Check the SMSGate dashboard before retrying.');

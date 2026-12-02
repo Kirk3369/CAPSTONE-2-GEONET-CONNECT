@@ -46,6 +46,8 @@
                 const content = document.createElement(notification.link ? 'a' : 'button');
                 content.className = 'notification-content';
                 item.className = `notification-item${unread ? " unread" : ""}`;
+                const assignedTechnician = list.closest('.dashboard-notification-feed') ? notification.assigned_technician : null;
+                if (assignedTechnician) item.classList.add('has-assigned-technician');
                 if (notification.link) {
                     content.href = notification.link;
                 } else {
@@ -70,6 +72,12 @@
                     ? notification.created_at
                     : parsedDate.toLocaleString();
                 content.append(title, body, date);
+                if (assignedTechnician) {
+                    const badge = document.createElement('span');
+                    badge.className = 'notification-technician-badge';
+                    badge.textContent = 'Assigned technician: ' + assignedTechnician.name;
+                    content.insertBefore(badge, body);
+                }
                 item.appendChild(content);
                 if (assignment) {
                     const form = document.createElement('form');
@@ -88,10 +96,15 @@
                         option.textContent = `${technician.full_name} · ${technician.availability.replaceAll('_', ' ')}`;
                         select.appendChild(option);
                     });
+                    if (assignedTechnician) select.value = String(assignedTechnician.id);
+                    const initialTechnician = select.value;
+                    select.addEventListener('change', () => {
+                        select.dataset.assignmentChanged = String(select.value !== initialTechnician);
+                    });
                     const submit = document.createElement('button');
                     submit.type = 'submit';
                     submit.className = 'btn btn-primary';
-                    submit.textContent = assignment.assigned ? 'Reassign technician' : 'Assign technician';
+                    submit.textContent = assignment.kind==='nap_branch' ? (assignment.assigned ? 'Reassign NAP branch' : 'Assign NAP branch') : (assignment.assigned ? 'Reassign technician' : 'Assign technician');
                     submit.disabled = !technicians.length;
                     select.disabled = !technicians.length;
                     const status = document.createElement('p');
@@ -155,7 +168,7 @@
         if (loading) { if (force) refreshAfterLoad = true; return; }
         if (assigning || !center) return;
         if (!force && lists.some(list => list.querySelector('.notification-assignment select:focus') ||
-            Array.from(list.querySelectorAll('.notification-assignment select')).some(select => select.value))) return;
+            Array.from(list.querySelectorAll('.notification-assignment select')).some(select => select.dataset.assignmentChanged === 'true'))) return;
         loading = true;
         try {
             const response = await fetch("api/notifications.php", {
@@ -168,7 +181,7 @@
             }
             setUnreadCount(result.unread_count);
             if (assigning || (!force && lists.some(list => list.querySelector('.notification-assignment select:focus') ||
-                Array.from(list.querySelectorAll('.notification-assignment select')).some(select => select.value)))) return;
+                Array.from(list.querySelectorAll('.notification-assignment select')).some(select => select.dataset.assignmentChanged === 'true')))) return;
             renderNotifications(result.activity || result.notifications || [], result.assignment_technicians || []);
         } catch (error) {
             lists.forEach((list) => list.replaceChildren(makeMessage(

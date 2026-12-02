@@ -1,0 +1,4 @@
+.system-mock-bar { position: sticky; top: 0; z-index: 2000; display: flex; flex-wrap: wrap; align-items: center; gap: 10px; padding: 12px 18px; background: #fff2c7; border-bottom: 2px solid #aa6b00; color: #573800; }
+.system-mock-bar label { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.system-mock-bar select { max-width: min(330px,80vw); background: white; }
+.system-mock-bar strong { letter-spacing: .04em; }

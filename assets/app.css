@@ -338,6 +338,24 @@ html, body {
     cursor: default;
 }
 
+.dashboard-notification-feed .notification-item.has-assigned-technician {
+    border-left: 4px solid #187044;
+    background: #eef8f1;
+}
+.notification-technician-badge {
+    display: inline-block;
+    align-self: flex-start;
+    padding: 4px 8px;
+    margin: 5px 0;
+    border: 1px solid #94c9a7;
+    border-radius: 6px;
+    background: #dff1e5;
+    color: #155631;
+    font-size: 12px;
+    font-weight: 700;
+    overflow-wrap: anywhere;
+}
+
 .notification-assignment select {
     min-width: 0;
     flex: 1 1 160px;
@@ -758,7 +776,7 @@ html, body {
 .map-legend-area.coverage {
     height: 0;
     border: 0;
-    border-top: 3px solid #7b4cc2;
+    border-top: 3px solid #2563eb;
     border-radius: 0;
 }
 

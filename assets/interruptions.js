@@ -52,7 +52,11 @@ document.addEventListener('DOMContentLoaded', () => {
         };
         for (const [id, value] of Object.entries(summary)) document.getElementById(id).textContent = value;
         if (!data.reports.length) list.appendChild(node('div', 'No interruption reports to show. New reports will appear here.', 'card reports-empty'));
+        if (role === 'technician') {
+            const branchList=node('div');branchList.innerHTML=window.GeoNetNapBranches.cards(data.branchJobs||[]);list.appendChild(branchList);
+        }
         for (const report of data.reports) {
+            if (role === 'technician' && report.branch) continue;
             const card = node('section', '', 'card panel');
             card.id = `interruption-report-${report.id}`;
             const header = node('div', '', 'panel-head');
@@ -69,19 +73,25 @@ document.addEventListener('DOMContentLoaded', () => {
                 detailsGrid.appendChild(field);
             }
             card.appendChild(detailsGrid);
+            if (report.branch) {
+                card.appendChild(node('p', `Centralized at NAP: ${report.branch.name}. Assign and update this repair on the NAP box.`));
+                if(role==='admin') {const link=node('a','Open central NAP assignment','btn btn-outline');link.href=`dashboard.php?napBranch=${report.branch.napId}#dashboard`;card.appendChild(link);}
+            }
+            if(report.clusterRestoration){card.appendChild(node('p',`Cluster restoration confirmations: ${report.clusterRestoration.confirmed} / ${report.clusterRestoration.required}. The cluster stays active until enough distinct subscribers confirm; automatic timeouts do not count.`));}
             if (report.technician_note) card.appendChild(node('p', `Technician's reason: ${report.technician_note}`, 'report-note'));
             if (report.status === 'awaiting_confirmation') {
                 const deadline = node('p', '', 'report-deadline');
-                deadline.dataset.deadline = report.confirmation_due_epoch;
+                if(report.clusterRestoration)deadline.textContent='Automatic restoration is on hold until the cluster confirmation threshold is met.';
+                else deadline.dataset.deadline = report.confirmation_due_epoch;
                 card.appendChild(deadline);
             }
             if (report.resolution_method) {
                 card.appendChild(node('p', report.resolution_method === 'automatic'
-                    ? 'Automatically confirmed after five hours without a subscriber response.'
+                    ? 'Automatically confirmed after the confirmation deadline without a subscriber response.'
                     : 'Restoration confirmed by the subscriber.'));
             }
             const actions = node('div', '', 'reports-actions');
-            if (role === 'admin' && ['reported','assigned','accepted','en_route'].includes(report.status)) {
+            if (role === 'admin' && !report.branch && ['reported','assigned','accepted','en_route'].includes(report.status)) {
                 const select = document.createElement('select');
                 select.setAttribute('aria-label', `Technician for report ${report.id}`);
                 const placeholder = node('option', 'Choose a technician');
@@ -98,7 +108,7 @@ document.addEventListener('DOMContentLoaded', () => {
                     act(report, 'assign', { technicianId: select.value });
                 });
             }
-            if (role === 'technician') {
+            if (role === 'technician' && !report.branch) {
                 if (report.status === 'assigned') {
                     button(actions, 'Accept repair', () => act(report, 'accept'));
                     button(actions, 'Decline', () => {
@@ -108,7 +118,7 @@ document.addEventListener('DOMContentLoaded', () => {
                 }
                 if (report.status === 'accepted') button(actions, 'Mark on route', () => act(report, 'en_route'));
                 if (report.status === 'en_route') button(actions, 'Mark repair complete', () => {
-                    if (confirm('Start the subscriber’s five-hour confirmation window? The connection remains offline until confirmation.')) act(report, 'complete');
+                    if (confirm('Start the subscriber’s configured restoration confirmation window? The connection remains offline until confirmation.')) act(report, 'complete');
                 });
                 if (['accepted','en_route'].includes(report.status)) button(actions, 'Cannot complete', () => {
                     const note = prompt('Explain why this repair cannot be completed.');
@@ -160,6 +170,7 @@ document.addEventListener('DOMContentLoaded', () => {
         if (busy) return;
         try { render(await fetchReports()); } catch (error) { message.textContent = error.message; }
     });
+    window.addEventListener('geonet:branch-assigned',refresh);
     refresh();
     setInterval(refresh, 30000);
     setInterval(updateCountdowns, 1000);

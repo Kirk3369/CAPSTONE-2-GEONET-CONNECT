@@ -10,6 +10,7 @@ $orders=$technicianId ? geonet_work_orders($technicianId) : [];
 function work_escape($value) { return htmlspecialchars((string)$value,ENT_QUOTES,'UTF-8'); }
 ?>
 <!DOCTYPE html><html lang="en"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>My scheduled maintenance | GeoNet</title><link rel="stylesheet" href="assets/vendor/fontawesome/css/all.min.css"><link rel="stylesheet" href="assets/app.css">    <link rel="stylesheet" href="assets/design-system.css?v=<?php echo filemtime(__DIR__ . "/assets/design-system.css"); ?>">
+<?php require __DIR__.'/includes/mock-context.php'; ?>
 </head>
 <body><div class="app">
 <?php require_once __DIR__ . '/includes/technician-sidebar.php'; geonet_technician_sidebar('maintenance'); ?>
@@ -29,5 +30,7 @@ event.preventDefault();const button=form.querySelector('button');button.disabled
 try{const response=await fetch('api/maintenance.php',{method:'POST',credentials:'same-origin',headers:{'Content-Type':'application/json'},body:JSON.stringify({action:'update',id:form.dataset.id,status:form.dataset.status,...Object.fromEntries(new FormData(form)),csrfToken})});const data=await response.json();if(!response.ok||!data.ok)throw new Error(data.error||'Could not save work.');location.reload();}
 catch(error){document.getElementById('workError').textContent=error.message;button.disabled=false;}
 }));
-</script><script src="assets/accessibility.js?v=<?php echo filemtime(__DIR__ . "/assets/accessibility.js"); ?>"></script>
+</script><script src="assets/movable-navigation.js?v=<?php echo filemtime(__DIR__ . '/assets/movable-navigation.js'); ?>" data-account="<?php echo (int) ($_SESSION['user_id'] ?? 0); ?>"></script>
+<script src="assets/accessibility.js?v=<?php echo filemtime(__DIR__ . "/assets/accessibility.js"); ?>"></script>
+<?php require __DIR__.'/includes/mock-banner.php'; ?>
 </body></html>

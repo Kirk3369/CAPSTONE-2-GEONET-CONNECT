@@ -1,6 +1,15 @@
 <?php
 require_once __DIR__ . '/geonet.php';
 
+function geonet_save_restoration_settings($input)
+{
+    $raw=$input['minutes']??null;
+    $minutes=(is_string($raw)||is_int($raw)) ? filter_var($raw,FILTER_VALIDATE_INT) : false;
+    if ($minutes===false || $minutes<1 || $minutes>10080) throw new InvalidArgumentException('Enter a whole number of minutes from 1 to 10,080 (7 days).');
+    geonet_set_setting('restoration_confirmation_minutes',(string)$minutes);
+    return ['minutes'=>$minutes];
+}
+
 function geonet_map_settings($input)
 {
     $values = [];

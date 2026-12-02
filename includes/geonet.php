@@ -1,6 +1,10 @@
 <?php
 
 require_once __DIR__ . "/db.php";
+require_once __DIR__ . '/nap-topology.php';
+require_once __DIR__ . '/nap-mock.php';
+require_once __DIR__ . '/nap-branches.php';
+require_once __DIR__ . '/cluster-restoration.php';
 
 function geonet_nap_box_capacity()
 {
@@ -130,6 +134,12 @@ function geonet_setting($key, $default = "")
     $stmt->execute([$key]);
     $row = $stmt->fetch();
     return $row ? $row["setting_value"] : $default;
+}
+
+function geonet_restoration_confirmation_minutes()
+{
+    $value=filter_var(geonet_setting('restoration_confirmation_minutes','300'),FILTER_VALIDATE_INT);
+    return $value!==false && $value>=1 && $value<=10080 ? $value : 300;
 }
 
 function geonet_set_setting($key, $value)
@@ -453,10 +463,13 @@ function geonet_ensure_mapping_schema()
             throw $e;
         }
     }
+    geonet_ensure_nap_topology();
+    geonet_ensure_nap_branches();
 }
 
 function geonet_payload()
 {
+    require_once __DIR__ . '/outage-clusters.php';
     $pdo = geonet_pdo();
     geonet_ensure_mapping_schema();
 
@@ -488,7 +501,8 @@ function geonet_payload()
         $lm["subscriberCount"] = (int) $lm["subscriberCount"];
         $lm["pendingRequestCount"] = (int) $lm["pendingRequestCount"];
         if ($lm["type"] === "nap") {
-            $lm["occupiedSlots"] = $lm["subscriberCount"] + $lm["pendingRequestCount"];
+            $lm['linkSlots']=geonet_nap_link_slots($lm['id']);
+            $lm["occupiedSlots"] = $lm["subscriberCount"] + $lm["pendingRequestCount"] + $lm['linkSlots'];
             $lm["availableSlots"] = max(
                 0,
                 geonet_nap_box_capacity() - $lm["occupiedSlots"]
@@ -666,7 +680,7 @@ function geonet_payload()
     }
     unset($c);
 
-    return [
+    $payload = [
         "center" => [
             (float) geonet_setting("map_center_lat", "10.7794"),
             (float) geonet_setting("map_center_lng", "122.4668"),
@@ -679,6 +693,10 @@ function geonet_payload()
         "coverageAreas" => $coverageAreas,
         "subscribers" => $subscribers,
         "outages" => $outages,
+        "reportClusters" => geonet_report_clusters(),
+        "napBranchJobs" => ($_SESSION['role']??'')==='admin' ? geonet_nap_branch_jobs() : [],
+        "reportClusterThreshold" => geonet_report_cluster_threshold(),
+        "napTopology" => geonet_nap_topology(),
         "technicians" => $technicians,
         "jobs" => $jobs,
         "tickets" => $tickets,
@@ -694,6 +712,7 @@ function geonet_payload()
             "tickets" => array_map("intval", array_column($metrics, "tickets_opened")),
         ],
     ];
+    return geonet_apply_nap_mock($payload);
 }
 
 function geonet_signup_map_data()
@@ -738,7 +757,7 @@ function geonet_signup_map_data()
          ORDER BY n.name"
     )->fetchAll();
     $napBoxes = array_values(array_map(function ($napBox) {
-        $occupied = (int) $napBox["occupied"];
+        $occupied = (int) $napBox["occupied"] + geonet_nap_link_slots($napBox['id']);
         return [
             "id" => (int) $napBox["id"],
             "name" => $napBox["name"],
@@ -985,6 +1004,7 @@ function geonet_move_subscriber_pin($publicId, $lat, $lng)
 
 function geonet_update_subscriber($publicId, $input)
 {
+    geonet_ensure_nap_topology();
     $publicId = trim((string) $publicId);
     $name = trim((string) ($input["name"] ?? ""));
     $barangay = trim((string) ($input["barangay"] ?? ""));
@@ -1022,7 +1042,7 @@ function geonet_update_subscriber($publicId, $input)
     }
 
     $subscriberStmt = $pdo->prepare(
-        "SELECT id, user_id FROM subscribers WHERE public_id = ?"
+        "SELECT id, user_id, nap_box_id FROM subscribers WHERE public_id = ?"
     );
     $subscriberStmt->execute([$publicId]);
     $subscriber = $subscriberStmt->fetch();
@@ -1032,10 +1052,30 @@ function geonet_update_subscriber($publicId, $input)
 
     $pdo->beginTransaction();
     try {
+        $rawNap=$input['nap_box_id']??$subscriber['nap_box_id'];
+        // An explicit empty value removes the assignment. An omitted field
+        // preserves it for existing callers updating other subscriber details.
+        if (array_key_exists('nap_box_id',$input)) $rawNap=$input['nap_box_id'];
+        $napId=($rawNap===null || $rawNap==='') ? null : filter_var($rawNap,FILTER_VALIDATE_INT);
+        if ($napId!==null && ($napId===false || $napId<1)) throw new InvalidArgumentException('Choose a valid NAP box.');
+        $nap=null;
+        if ($napId!==null) {
+            $q=$pdo->prepare("SELECT id,barangay_id FROM network_assets WHERE id=? AND asset_type='nap' FOR UPDATE");$q->execute([$napId]);$nap=$q->fetch();
+            if (!$nap || (int)$nap['barangay_id']!==(int)$barangayId) throw new InvalidArgumentException('Choose a NAP box assigned to the subscriber\'s barangay, or select Not assigned.');
+        }
+        $q=$pdo->prepare('SELECT nap_box_id FROM subscribers WHERE id=? FOR UPDATE');$q->execute([$subscriber['id']]);$current=$q->fetch();
+        if (!$current) throw new InvalidArgumentException('Subscriber no longer exists.');
+        if (!array_key_exists('nap_box_id',$input) && $current['nap_box_id']!=$subscriber['nap_box_id']) throw new InvalidArgumentException('NAP assignment changed. Reload the subscriber before saving.');
+        if ($napId!==null && (int)$current['nap_box_id']!==$napId) {
+            $q=$pdo->prepare("SELECT (SELECT COUNT(*) FROM subscribers WHERE nap_box_id=? AND id<>?) +
+                (SELECT COUNT(*) FROM subscription_requests WHERE nap_box_id=? AND status='pending')");
+            $q->execute([$napId,$subscriber['id'],$napId]);
+            if ((int)$q->fetchColumn()+geonet_nap_link_slots($napId)>=geonet_nap_box_capacity()) throw new InvalidArgumentException('This NAP box is full, including network links and pending requests. Choose another NAP box.');
+        }
         $updateStmt = $pdo->prepare(
             "UPDATE subscribers
              SET full_name = ?, barangay_id = ?, address = ?, phone = ?,
-                 plan_name = ?, status = ?
+                 plan_name = ?, status = ?, nap_box_id = ?
              WHERE id = ?"
         );
         $updateStmt->execute([
@@ -1045,6 +1085,7 @@ function geonet_update_subscriber($publicId, $input)
             $phone,
             $plan,
             $status,
+            $napId,
             $subscriber["id"],
         ]);
         if ($subscriber["user_id"] !== null) {
@@ -1129,7 +1170,7 @@ function geonet_technician_fields($input, $defaultAvailability = false)
     if ($jobTitle === "" || strlen($jobTitle) > 80) {
         throw new InvalidArgumentException("Job title must be between 1 and 80 characters.");
     }
-    if (!in_array($availability, ["available", "on_duty", "en_route", "off_duty"], true)) {
+    if (!in_array($availability, ["available", "on_duty", "off_duty"], true)) {
         throw new InvalidArgumentException("Choose a valid technician availability.");
     }
     return [$name, $phone, $jobTitle, $availability];
@@ -1261,7 +1302,7 @@ function geonet_update_own_technician_availability($userId, $availability)
     if (!is_string($availability)) {
         throw new InvalidArgumentException("Choose a valid availability status.");
     }
-    if (!in_array($availability, ["available", "on_duty", "en_route", "off_duty"], true)) {
+    if (!in_array($availability, ["available", "on_duty", "off_duty"], true)) {
         throw new InvalidArgumentException("Choose a valid availability status.");
     }
 
@@ -1328,6 +1369,16 @@ function geonet_add_nap_pin($name, $lat, $lng)
         geonet_map_coordinate($lng, -180, 180),
     ]);
     geonet_notify_admin_map_activity("NAP box added", $name . " was added to the network map.");
+}
+
+function geonet_rename_nap_box($assetId, $name)
+{
+    $id=filter_var($assetId,FILTER_VALIDATE_INT);
+    if (!$id || $id<1 || !is_string($name) || trim($name)==='' || strlen(trim($name))>120) throw new InvalidArgumentException('Select a NAP box and enter a name of 1 to 120 bytes.');
+    $q=geonet_pdo()->prepare("SELECT id FROM network_assets WHERE id=? AND asset_type='nap'");$q->execute([$id]);
+    if (!$q->fetchColumn()) throw new InvalidArgumentException('NAP box not found.');
+    geonet_pdo()->prepare("UPDATE network_assets SET name=? WHERE id=? AND asset_type='nap'")->execute([trim($name),$id]);
+    geonet_notify_admin_map_activity('NAP box renamed',trim($name).' is the updated NAP box name.');
 }
 
 function geonet_update_nap_pin($assetId, $name, $lat, $lng)
@@ -1411,6 +1462,8 @@ function geonet_assign_nap_box_barangay($assetId, $barangayId)
 
 function geonet_delete_nap_pin($assetId)
 {
+    geonet_ensure_nap_topology();
+    if (geonet_nap_link_slots($assetId)>0) throw new InvalidArgumentException('Disconnect this NAP from the server and other NAP boxes before removing it.');
     $assetId = filter_var($assetId, FILTER_VALIDATE_INT);
     if ($assetId === false || $assetId < 1) {
         throw new InvalidArgumentException("NAP box not found.");
@@ -1826,7 +1879,7 @@ function geonet_create_subscription_request($input)
                  WHERE nap_box_id = ? AND status = 'pending')"
         );
         $usageStmt->execute([$napBoxId, $napBoxId]);
-        if ((int) $usageStmt->fetchColumn() >= geonet_nap_box_capacity()) {
+        if ((int) $usageStmt->fetchColumn() + geonet_nap_link_slots($napBoxId) >= geonet_nap_box_capacity()) {
             throw new InvalidArgumentException(
                 "That NAP box has reached its " . geonet_nap_box_capacity() .
                 "-client capacity. Choose another NAP box."
@@ -1986,7 +2039,7 @@ function geonet_create_additional_connection_request($userId, $input)
                  WHERE nap_box_id = ? AND status = 'pending')"
         );
         $usageStmt->execute([$napBoxId, $napBoxId]);
-        if ((int) $usageStmt->fetchColumn() >= geonet_nap_box_capacity()) {
+        if ((int) $usageStmt->fetchColumn() + geonet_nap_link_slots($napBoxId) >= geonet_nap_box_capacity()) {
             throw new InvalidArgumentException(
                 "That NAP box has reached its " . geonet_nap_box_capacity() .
                 "-client capacity. Choose another NAP box."
@@ -2546,7 +2599,7 @@ function geonet_sms_config()
     return [
         "provider" => "smsgate",
         "enabled" => geonet_setting("sms_enabled", "1") === "1",
-        "mock_mode" => !$ready || geonet_setting("sms_mock_mode", "1") === "1",
+        "mock_mode" => geonet_system_mock_enabled() || !$ready || geonet_setting("sms_mock_mode", "1") === "1",
         "username" => geonet_setting("smsgate_username", ""),
         "password" => geonet_setting("smsgate_password", ""),
         "device_id" => geonet_setting("smsgate_device_id", ""),

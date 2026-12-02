@@ -22,6 +22,7 @@ $emailDomains = [
     <link rel="stylesheet" href="assets/vendor/fontawesome/css/all.min.css">
     <link rel="stylesheet" href="assets/app.css">
     <link rel="stylesheet" href="assets/design-system.css?v=<?php echo filemtime(__DIR__ . "/assets/design-system.css"); ?>">
+<?php require __DIR__.'/includes/mock-context.php'; ?>
 </head>
 <body>
 <div class="app">
@@ -72,6 +73,7 @@ $emailDomains = [
             <?php else: ?>
                 <a class="nav-item" href="subscriber.php#account"><i class="fa-solid fa-house"></i> My account</a>
             <?php endif; ?>
+            <a class="nav-item" href="announcements.php"><i class="fa-solid fa-bullhorn"></i> Announcements</a>
         </nav>
         <div class="sidebar-foot"><?php
             echo $profile["role"] === "technician"
@@ -187,6 +189,8 @@ $emailDomains = [
     });
 })();
 </script>
+<script src="assets/movable-navigation.js?v=<?php echo filemtime(__DIR__ . '/assets/movable-navigation.js'); ?>" data-account="<?php echo (int) ($_SESSION['user_id'] ?? 0); ?>"></script>
 <script src="assets/accessibility.js?v=<?php echo filemtime(__DIR__ . "/assets/accessibility.js"); ?>"></script>
+<?php require __DIR__.'/includes/mock-banner.php'; ?>
 </body>
 </html>

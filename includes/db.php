@@ -1,4 +1,5 @@
 <?php
+require_once __DIR__ . "/system-mock.php";
 
 function geonet_db_config()
 {
@@ -9,42 +10,32 @@ function geonet_db_config()
     return $config;
 }
 
+function geonet_database_connection($database)
+{
+    static $connections=[];
+    $cfg=geonet_db_config();
+    if (isset($connections[$database])) return $connections[$database];
+    $options=[PDO::ATTR_ERRMODE=>PDO::ERRMODE_EXCEPTION,PDO::ATTR_DEFAULT_FETCH_MODE=>PDO::FETCH_ASSOC];
+    if (!empty($cfg['ssl_ca'])) {$options[PDO::MYSQL_ATTR_SSL_CA]=$cfg['ssl_ca'];$options[PDO::MYSQL_ATTR_SSL_VERIFY_SERVER_CERT]=true;}
+    $dsn=sprintf('mysql:host=%s;port=%s;charset=%s;dbname=%s',$cfg['host'],$cfg['port'],$cfg['charset'],$database);
+    $pdo=new PDO($dsn,$cfg['user'],$cfg['pass'],$options);
+    if (preg_match('/^geonet_mock_[a-f0-9]{24}$/D',$database)) $pdo->exec("SET time_zone = '+08:00'");
+    return $connections[$database]=$pdo;
+}
+
+function geonet_live_pdo()
+{
+    return geonet_database_connection(geonet_db_config()['name']);
+}
+
 function geonet_pdo($withDatabase = true)
 {
-    static $pdo = null;
-    static $pdoServer = null;
-
-    $cfg = geonet_db_config();
-    $options = [
-        PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION,
-        PDO::ATTR_DEFAULT_FETCH_MODE => PDO::FETCH_ASSOC,
-    ];
-    if (!empty($cfg["ssl_ca"])) {
-        $options[PDO::MYSQL_ATTR_SSL_CA] = $cfg["ssl_ca"];
-        $options[PDO::MYSQL_ATTR_SSL_VERIFY_SERVER_CERT] = true;
-    }
-    $dsnBase = sprintf(
-        "mysql:host=%s;port=%s;charset=%s",
-        $cfg["host"],
-        $cfg["port"],
-        $cfg["charset"]
-    );
-
-    if (!$withDatabase) {
-        if ($pdoServer instanceof PDO) {
-            return $pdoServer;
-        }
-        $pdoServer = new PDO($dsnBase, $cfg["user"], $cfg["pass"], $options);
-        return $pdoServer;
-    }
-
-    if ($pdo instanceof PDO) {
-        return $pdo;
-    }
-
-    $dsn = $dsnBase . ";dbname=" . $cfg["name"];
-    $pdo = new PDO($dsn, $cfg["user"], $cfg["pass"], $options);
-    return $pdo;
+    if ($withDatabase) return geonet_database_connection(geonet_system_mock_enabled() ? $_SESSION['system_mock']['database'] : geonet_db_config()['name']);
+    static $server=null;
+    if ($server instanceof PDO) return $server;
+    $cfg=geonet_db_config();$options=[PDO::ATTR_ERRMODE=>PDO::ERRMODE_EXCEPTION,PDO::ATTR_DEFAULT_FETCH_MODE=>PDO::FETCH_ASSOC];
+    if (!empty($cfg['ssl_ca'])) {$options[PDO::MYSQL_ATTR_SSL_CA]=$cfg['ssl_ca'];$options[PDO::MYSQL_ATTR_SSL_VERIFY_SERVER_CERT]=true;}
+    return $server=new PDO(sprintf('mysql:host=%s;port=%s;charset=%s',$cfg['host'],$cfg['port'],$cfg['charset']),$cfg['user'],$cfg['pass'],$options);
 }
 
 function geonet_db_ready()

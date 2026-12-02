@@ -8,6 +8,7 @@ $server->exec("CREATE DATABASE `{$testDb}` CHARACTER SET utf8mb4 COLLATE utf8mb4
 putenv('DB_NAME=' . $testDb);
 require dirname(__DIR__) . '/includes/sms-inbox.php';
 require dirname(__DIR__) . '/includes/network-activity.php';
+require dirname(__DIR__) . '/includes/completion-sms.php';
 function repair_check($condition, $message)
 {
     if (!$condition) throw new RuntimeException('FAIL: ' . $message);
@@ -168,6 +169,7 @@ try {
         [$status, $body] = $http('api/notifications.php', 'GET', null, $adminCookie);
         $assignedActivity = array_values(array_filter(json_decode($body, true)['activity'], fn($item) => ($item['subscription_request_id'] ?? null) === $subscriptionId));
         repair_check($assignedActivity[0]['assignment']['assigned'] && str_contains($assignedActivity[0]['message'], 'Tech two'), 'subscription activity refreshes current technician and Reassign action');
+        repair_check($assignedActivity[0]['assigned_technician']['id']===2 && $assignedActivity[0]['assigned_technician']['name']==='Tech two','subscription activity exposes assigned technician for highlighting');
         $pdo->exec("UPDATE subscription_requests SET technician_work_status = 'completed' WHERE id = " . $subscriptionId);
         [$status] = $http('api/notifications.php', 'POST', ['action' => 'assign_technician', 'kind' => 'subscription', 'id' => $subscriptionId,
             'technicianId' => 1, 'csrfToken' => $adminToken], $adminCookie);
@@ -182,6 +184,9 @@ try {
         [$status] = $http('api/notifications.php', 'POST', ['action' => 'assign_technician', 'kind' => 'interruption', 'id' => $httpReportId,
             'technicianId' => 1, 'csrfToken' => $adminToken], $adminCookie);
         repair_check($status === 200 && (int) $get($httpReportId)['assigned_technician_id'] === 1, 'administrator reassigns interruption technician directly from activity');
+        [$status,$activityBody]=$http('api/notifications.php','GET',null,$adminCookie);
+        $highlight=array_values(array_filter(json_decode($activityBody,true)['activity'],fn($item)=>($item['interruption_id']??null)===$httpReportId));
+        repair_check($highlight[0]['assigned_technician']['id']===1 && $highlight[0]['assigned_technician']['name']==='Tech one','interruption activity exposes assigned technician for highlighting');
         [$status, $body] = $http('api/interruptions.php', 'GET', null, $adminCookie);
         $mapData = json_decode($body, true);
         $mapReport = array_values(array_filter($mapData['reports'], fn($row) => (int) $row['id'] === $httpReportId))[0];
@@ -229,6 +234,33 @@ try {
         [$status, $body] = $http('api/notifications.php', 'GET', null, $adminCookie);
         $remaining = array_filter(json_decode($body, true)['activity'] ?? [], fn($item) => $item['type'] === 'interruption');
         repair_check($status === 200 && count($remaining) === 0, 'clearing Network Activity also clears synthesized interruption entries');
+        [$status]=$http('api/settings.php','POST',['action'=>'save_restoration','minutes'=>10]);
+        repair_check($status===401,'confirmation settings require login');
+        [$status]=$http('api/settings.php','POST',['action'=>'save_restoration','minutes'=>10,'csrfToken'=>$techToken],$techCookie);
+        repair_check($status===403,'technician cannot change confirmation settings');
+        [$status]=$http('api/settings.php','POST',['action'=>'save_restoration','minutes'=>10],$adminCookie);
+        repair_check($status===403,'confirmation settings require administrator CSRF');
+        foreach([0,-1,1.5,true,null,10081,'abc'] as $invalid) {
+            [$status]=$http('api/settings.php','POST',['action'=>'save_restoration','minutes'=>$invalid,'csrfToken'=>$adminToken],$adminCookie);
+            repair_check($status===422,'invalid confirmation window rejected: '.json_encode($invalid));
+        }
+        [$status]=$http('api/settings.php','POST',['action'=>'save_restoration','minutes'=>1,'csrfToken'=>$adminToken],$adminCookie);
+        repair_check($status===200 && geonet_restoration_confirmation_minutes()===1,'administrator can persist a one-minute confirmation window');
+        $sms('DOWN');$customId=(int)$pdo->query('SELECT MAX(id) FROM service_interruptions')->fetchColumn();
+        geonet_interruption_action($customId,'admin',1,'assign',['technicianId'=>1]);
+        geonet_interruption_action($customId,'technician',2,'accept');geonet_interruption_action($customId,'technician',2,'en_route');geonet_interruption_action($customId,'technician',2,'complete');
+        $custom=$get($customId);
+        $seconds=(int)$pdo->query('SELECT TIMESTAMPDIFF(SECOND,completed_at,confirmation_due_at) FROM service_interruptions WHERE id='.$customId)->fetchColumn();
+        repair_check($seconds===60 && $connectionStatus()==='offline','new completions use configured minutes while keeping connection offline');
+        [$status]=$http('api/settings.php','POST',['action'=>'save_restoration','minutes'=>120,'csrfToken'=>$adminToken],$adminCookie);
+        repair_check($status===200 && $get($customId)['confirmation_due_at']===$custom['confirmation_due_at'],'changing threshold preserves existing confirmation deadlines');
+        geonet_ensure_completion_sms();$previews=geonet_completion_preview(2,geonet_sms_config());
+        $preview=array_values(array_filter($previews,fn($item)=>$item['key']==='interruption:'.$customId))[0];
+        repair_check(str_contains($preview['message'],$custom['confirmation_due_at']) && !str_contains($preview['message'],'5 hours'),'completion SMS uses the saved deadline rather than a hardcoded duration');
+        repair_check(geonet_expire_interruption_confirmations()===0,'custom deadline is not automatically confirmed early');
+        $pdo->exec("UPDATE service_interruptions SET confirmation_due_at=DATE_SUB(NOW(),INTERVAL 1 SECOND) WHERE id=".$customId);
+        geonet_expire_interruption_confirmations();
+        repair_check($get($customId)['status']==='resolved','worker processes the configured confirmation deadline');
     } finally {
         proc_terminate($process);
         proc_close($process);

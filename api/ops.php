@@ -23,6 +23,9 @@ if (!is_array($input)) {
 }
 
 $action = $input["action"] ?? "";
+if (geonet_nap_mock_enabled() && !geonet_system_mock_enabled() && $action!=='list_subscription_requests') {
+    http_response_code(409);echo json_encode(['ok'=>false,'error'=>'Turn off Network Map mock mode before changing live records.']);exit;
+}
 
 try {
     if ($action === "add_barangay") {
@@ -180,6 +183,10 @@ try {
     }
 
     if ($action === "update_subscriber") {
+        $token=$input['csrfToken']??null;
+        if (!is_string($token) || empty($_SESSION['profile_csrf_token']) || !hash_equals($_SESSION['profile_csrf_token'],$token)) {
+            http_response_code(403);echo json_encode(['ok'=>false,'error'=>'Refresh the page and try again.']);exit;
+        }
         geonet_update_subscriber($input["subscriberId"] ?? "", $input);
         echo json_encode([
             "ok" => true,
@@ -270,6 +277,15 @@ try {
             "geonet" => geonet_payload(),
         ]);
         exit();
+    }
+
+    if ($action === 'rename_nap_box') {
+        $token=$input['csrfToken']??null;
+        if (!is_string($token) || empty($_SESSION['profile_csrf_token']) || !hash_equals($_SESSION['profile_csrf_token'],$token)) {
+            http_response_code(403);echo json_encode(['ok'=>false,'error'=>'Refresh the page and try again.']);exit;
+        }
+        geonet_rename_nap_box($input['assetId']??null,$input['name']??null);
+        echo json_encode(['ok'=>true,'message'=>'NAP box renamed.','geonet'=>geonet_payload()]);exit;
     }
 
     if ($action === "assign_nap_box_barangay") {

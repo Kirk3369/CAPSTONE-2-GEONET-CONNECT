@@ -1,0 +1,6 @@
+.ticket-sms-dialog { width: min(560px,calc(100% - 32px)); max-height: 85vh; overflow: auto; border: 1px solid #b9cbd8; border-radius: 12px; padding: 24px; color: #18364c; }
+.ticket-sms-dialog::backdrop { background: #0d243d99; }
+.ticket-sms-dialog h3 { margin: 0 0 12px; }
+.ticket-sms-message { white-space: pre-wrap; overflow-wrap: anywhere; padding: 14px; background: #eef5fa; border-radius: 8px; }
+.ticket-sms-actions { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 18px; }
+.ticket-sms-dialog li { margin: 8px 0; overflow-wrap: anywhere; }

@@ -1,7 +1,7 @@
 <?php
 
 require_once dirname(__DIR__) . "/includes/auth.php";
-require_once dirname(__DIR__) . "/includes/geonet.php";
+require_once dirname(__DIR__) . "/includes/sms-delivery.php";
 
 header("Content-Type: application/json; charset=utf-8");
 
@@ -85,6 +85,7 @@ if ($sessionToken === "" || !is_string($requestToken) || !hash_equals($sessionTo
 }
 
 $action = $input["action"] ?? "";
+if ($action==='send' && geonet_nap_mock_enabled() && !geonet_system_mock_enabled()) sms_respond(409,['ok'=>false,'error'=>'Turn off Network Map mock mode before sending SMS.']);
 if ($action === "save_config") {
     try {
         geonet_save_sms_config($input);
@@ -141,7 +142,7 @@ if ($message === "" || $messageLength === false || $messageLength > 1000) {
 }
 
 if ($direct) {
-    if ($config["mock_mode"] || !isset($input["expectedMock"]) || $input["expectedMock"] !== false) {
+    if (!geonet_system_mock_enabled() && ($config["mock_mode"] || !isset($input["expectedMock"]) || $input["expectedMock"] !== false)) {
         sms_respond(409, ["ok" => false, "error" => "Live subscriber sending requires Mock mode off. Refresh the inbox after changing settings."]);
     }
     $ids = $input["subscriberIds"] ?? null;
@@ -253,66 +254,18 @@ if (count($recipients) > 1000) {
 }
 
 $useMock = !empty($config["mock_mode"]);
-$providerResults = [];
-$requestError = null;
-$ambiguous = false;
-if ($useMock) {
-    foreach ($recipients as $recipient) {
-        $providerResults[$recipient["phone"]] = ["status" => "logged", "note" => "Mock mode — no carrier send."];
-    }
-} else {
-    if (!function_exists("curl_init")) {
-        sms_respond(500, ["ok" => false, "error" => "The PHP cURL extension is required for live SMS sending."]);
-    }
-    $request = [
-        "textMessage" => ["text" => $message],
-        "phoneNumbers" => array_map(fn($r) => "+" . $r["phone"], $recipients),
-    ];
-    if ($config["device_id"] !== "") $request["deviceId"] = $config["device_id"];
-    $ch = curl_init("https://api.sms-gate.app/3rdparty/v1/messages");
-    curl_setopt_array($ch, [
-        CURLOPT_RETURNTRANSFER => true,
-        CURLOPT_POST => true,
-        CURLOPT_HTTPAUTH => CURLAUTH_BASIC,
-        CURLOPT_USERPWD => $config["username"] . ":" . $config["password"],
-        CURLOPT_HTTPHEADER => ["Content-Type: application/json", "Accept: application/json"],
-        CURLOPT_POSTFIELDS => json_encode($request),
-        CURLOPT_CONNECTTIMEOUT => 10,
-        CURLOPT_TIMEOUT => 30,
-        CURLOPT_SSL_VERIFYPEER => true,
-        CURLOPT_SSL_VERIFYHOST => 2,
-    ]);
-    $response = curl_exec($ch);
-    $httpCode = (int) curl_getinfo($ch, CURLINFO_HTTP_CODE);
-    curl_close($ch);
-    if ($response === false) {
-        $requestError = "No response from SMSGate. Check the dashboard before retrying to avoid duplicates.";
-        $ambiguous = true;
-    } elseif ($httpCode < 200 || $httpCode >= 300) {
-        $requestError = "SMSGate returned HTTP {$httpCode}. Check credentials, device status and dashboard before retrying.";
-        $ambiguous = $httpCode >= 500 || $httpCode === 408;
-    } else {
-        $providerMessage = json_decode($response, true);
-        if (!is_array($providerMessage) || !is_string($providerMessage["id"] ?? null) || $providerMessage["id"] === "") {
-            $requestError = "SMSGate returned no message ID. Check its dashboard before retrying.";
-            $ambiguous = true;
-        } else {
-            foreach ($recipients as $recipient) {
-                $providerResults[$recipient["phone"]] = [
-                    "status" => "queued",
-                    "note" => "SMSGate message ID: " . substr($providerMessage["id"], 0, 100) . ". Queued; check the SMSGate dashboard for delivery.",
-                ];
-            }
-        }
-    }
+try {
+    $delivery = geonet_deliver_sms($config, array_column($recipients, 'phone'), $message);
+} catch (InvalidArgumentException $e) {
+    sms_respond(422, ['ok' => false, 'error' => $e->getMessage()]);
+} catch (Throwable $e) {
+    error_log('SMS transport: ' . $e->getMessage());
+    sms_respond(500, ['ok' => false, 'error' => 'SMS transport is unavailable. Check SMSGate before retrying.']);
 }
 
 $results = [];
 foreach ($recipients as $recipient) {
-    $providerResult = $providerResults[$recipient["phone"]] ?? [
-        "status" => $ambiguous ? "unknown" : "failed",
-        "note" => $requestError ?: "The provider did not return a result for this recipient.",
-    ];
+    $providerResult = $delivery;
     $entry = [
         "id" => bin2hex(random_bytes(8)),
         "at" => date("c"),

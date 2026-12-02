@@ -4,7 +4,7 @@
     }
     const G = window.GEONET;
     const titles = {
-        dashboard: "Dashboard",
+        dashboard: "Network Map",
         subscribers: "Subscribers",
         technicians: "Technicians",
         maintenance: "Maintenance Support",
@@ -24,6 +24,7 @@
     const subscriberMapMarkers = new Map();
     let pendingPlanChangeRequests = [];
     let activeView = "dashboard";
+    let mockNetworkRevision = 0;
     let appInitialized = false;
     let requestRefreshErrorShown = false;
     let selectedSubId = null;
@@ -162,6 +163,7 @@
     }
 
     function addInfrastructure(map) {
+        window.GeoNetNapBranches.update(G,interruptionTechnicians);
         napMapMarkers.clear();
         refreshNapBoxSelect();
         selectedNapMarker = null;
@@ -189,14 +191,32 @@
                     `<li>${escapeHtml(subscriber.name)} · ${escapeHtml(subscriber.id)}</li>`
                 ).join("")
                 : "<li>No subscribers connected</li>";
+            const topology=G.napTopology || [];
+            const node=topology.find(item=>Number(item.id)===Number(lm.id));
+            const parent=node?.upstream_kind==='nap'
+                ? topology.find(item=>Number(item.id)===Number(node.parent_nap_id)) : null;
+            const children=topology.filter(item=>item.upstream_kind==='nap' && Number(item.parent_nap_id)===Number(lm.id));
+            const upstream=node?.upstream_kind==='server'
+                ? `Server — slot ${Number(node.upstream_slot)} on this NAP`
+                : node?.upstream_kind==='nap'
+                    ? `${escapeHtml(parent?.name || 'Unknown NAP')} — slot ${Number(node.parent_slot)} on upstream NAP ↔ slot ${Number(node.upstream_slot)} on this NAP`
+                    : 'Not connected';
+            const connectionDetails=`<strong>Network connections</strong><br>`+
+                `Upstream: ${upstream}<br>`+
+                `<strong>Downstream NAPs</strong><ul>${children.length ? children.map(child=>
+                    `<li>${escapeHtml(child.name)} — slot ${Number(child.parent_slot)} on this NAP ↔ slot ${Number(child.upstream_slot)} on child</li>`
+                ).join('') : '<li>No downstream NAP connections</li>'}</ul>`+
+                `<a href="nap-topology.php">Edit NAP connections</a><br>`;
             const popup = lm.type === "nap"
                 ? `<strong>${escapeHtml(lm.name)}</strong><br>NAP box<br>` +
                     `Subscribers: ${Number(lm.subscriberCount || 0)} · ` +
                     `pending requests: ${Number(lm.pendingRequestCount || 0)}<br>` +
                     `Slots: ${napOccupiedSlots}/${G.napBoxCapacity || 16} occupied · ` +
                     `${napAvailableSlots} available<br>` +
+                    `Network link slots: ${Number(lm.linkSlots || 0)}<br>` +
                     `Service radius: ${G.napBoxRadiusMeters || 300} m<br>` +
                     `Barangay: ${escapeHtml(lm.barangay || "Not assigned")}<br>` +
+                    connectionDetails + window.GeoNetNapBranches.forNap(lm.id) +
                     `<strong>Connected subscribers</strong><ul>${connectedSubscriberList}</ul>` +
                     `<label for="napBarangay${lm.id}">Connect to barangay</label><br>` +
                     `<select id="napBarangay${lm.id}" data-nap-barangay="${lm.id}">` +
@@ -333,7 +353,8 @@
         selectedBarangayMarker = null;
         selectedNapArea = null;
         const outageFilter = document.getElementById("outageFilter")?.value || "all";
-        G.outages.filter((outage) => outageFilter === "all" || outage.status === outageFilter).forEach((outage) => {
+        G.outages.filter((outage) => outageFilter !== 'active' && outage.status === 'active' &&
+            !(G.napMock?.fullSystem && outage.source === 'System mock scenario')).forEach((outage) => {
             const color = outage.status === "active" ? "#e24b42" : "#1f9d58";
             L.circle([outage.lat, outage.lng], {
                 radius: 220 + outage.affected * 40,
@@ -395,14 +416,17 @@
         }
         addInfrastructure(dashMapLayers);
         const focusedReport = interruptionReports.find(report => String(report.id) === focusedInterruptionId);
-        G.subscribers.filter((s) => s.mapVisible || s.id === focusedReport?.connection_id).forEach((s) => {
+        G.subscribers.filter((s) => (s.mapVisible || s.id === focusedReport?.connection_id) &&
+            (outageFilter === 'all' || (outageFilter === 'inactive' ? s.status === 'offline' : s.status !== 'offline'))).forEach((s) => {
             const report = (focusedReport?.connection_id === s.id ? focusedReport : null) ||
                 interruptionReports.find(item => item.connection_id === s.id && item.status !== 'resolved');
             const marker = L.marker([s.lat, s.lng], { title: s.name + " / " + s.id + " / " + s.status, icon: circleIcon(pinColor(s.status), 14) })
                 .addTo(dashMapLayers)
-                .bindPopup(report || s.status === 'offline'
+                .bindPopup(G.napMock?.enabled && !G.napMock?.fullSystem
+                    ? window.GeoNetNapMock.popup(s)
+                    : report || s.status === 'offline'
                     ? window.geonetInterruptionPopup(s, report, interruptionTechnicians)
-                    : `<strong>${escapeHtml(s.name)}</strong><br>${escapeHtml(s.id)}<br>${escapeHtml(s.barangay)}<br>${escapeHtml(s.status)}`,
+                    : `<strong>${escapeHtml(s.name)}</strong><br>${escapeHtml(s.id)}<br>${escapeHtml(s.barangay)}<br>NAP box: ${escapeHtml(s.napBox || "Not assigned")}<br>${escapeHtml(s.status)}`,
                     { maxWidth: 340 });
             subscriberMapMarkers.set(s.id, marker);
             marker.on('popupopen', event => {
@@ -416,7 +440,7 @@
                 });
             });
         });
-        pendingSubscriptionRequests.filter((request) => request.status === "pending").forEach((request) => {
+        pendingSubscriptionRequests.filter((request) => outageFilter !== 'inactive' && request.status === "pending").forEach((request) => {
             const marker = L.marker([request.lat, request.lng], { title: request.name + " / subscription request", icon: circleIcon("#d97706", 16) })
                 .addTo(dashMapLayers)
                 .bindPopup(`
@@ -488,13 +512,15 @@
         });
         (G.coverageAreas || []).forEach((area) => {
             L.polygon(area.coordinates, {
-                color: "#7b4cc2",
+                color: "#2563eb",
                 weight: 2,
-                fillColor: "#8f63d2",
+                fillColor: "#3b82f6",
                 fillOpacity: 0.2,
                 interactive: false
             }).addTo(dashMapLayers).bindTooltip(escapeHtml(area.name));
         });
+        window.GeoNetReportClusters.updateMap(dashMap,G.reportClusters || [],outageFilter!=='active');
+        window.GeoNetNapTopology.update(dashMap,G.napTopology || [],outageFilter!=='active' ? (G.reportClusters || []) : []);
     }
 
     function initDashMap() {
@@ -506,7 +532,7 @@
         addBaseLayers(dashMap);
         window.addGeoNetMapLegend(dashMap, [
             "online", "offline", "intermittent", "nap", "barangay",
-            "outageActive", "outageResolved", "request", "coverage"
+            "outageActive", "outageResolved", "reportCluster", "request", "coverage"
         ]);
         dashMapLayers = L.layerGroup().addTo(dashMap);
         renderDashMapLayers();
@@ -566,15 +592,15 @@
         }
         if (coveragePoints.length >= 3) {
             coveragePreview = L.polygon(coveragePoints, {
-                color: coverageEditId ? "#d97706" : "#7b4cc2",
+                color: coverageEditId ? "#d97706" : "#2563eb",
                 weight: 3,
                 dashArray: coverageEditId ? null : "6 4",
-                fillColor: coverageEditId ? "#f59e0b" : "#8f63d2",
+                fillColor: coverageEditId ? "#f59e0b" : "#3b82f6",
                 fillOpacity: coverageEditId ? 0.18 : 0.12
             }).addTo(dashMap);
         } else if (coveragePoints.length > 0) {
             coveragePreview = L.polyline(coveragePoints, {
-                color: "#7b4cc2",
+                color: "#2563eb",
                 dashArray: "6 4"
             }).addTo(dashMap);
         }
@@ -623,7 +649,7 @@
             const midpoint = [(point[0] + nextPoint[0]) / 2, (point[1] + nextPoint[1]) / 2];
             const addPointHandle = L.marker(midpoint, {
                 keyboard: false,
-                icon: circleIcon("#7b4cc2", 11),
+                icon: circleIcon("#2563eb", 11),
                 zIndexOffset: 999
             }).addTo(dashMap);
             addPointHandle.bindTooltip("Click to add a boundary point");
@@ -748,10 +774,46 @@
         document.getElementById("statOutages").textContent = G.outages.filter((o) => o.status === "active").length;
         document.getElementById("statTechs").textContent = G.technicians.filter((t) => t.availability !== "off_duty").length;
         document.getElementById("statOnline").textContent = G.subscribers.filter((s) => s.status === "online").length;
+        renderReportClusters();
+        window.GeoNetNapMock.render(G);
 
     }
 
+    window.addEventListener('geonet:branch-assigned',()=>loadSubscriptionRequests(true).catch(error=>alert(error.message)));
+
+    function renderReportClusters() {
+        window.GeoNetNapBranches.update(G,interruptionTechnicians);
+        const clusters=G.reportClusters || [];
+        document.getElementById('reportClusterCount').textContent=clusters.length;
+        window.GeoNetReportClusters.render(document.getElementById('reportClusterList'),clusters);
+        window.GeoNetReportClusters.updateMap(dashMap,clusters,document.getElementById('outageFilter').value!=='active');
+        window.GeoNetNapTopology.update(dashMap,G.napTopology || [],document.getElementById('outageFilter').value!=='active' ? clusters : []);
+    }
+
+    window.addEventListener('geonet:mock-network',event=>{
+        mockNetworkRevision++;
+        applyPayload(event.detail.data);selectedSubId=null;editingSubId=null;focusedInterruptionId=null;
+        setMapMode(null,'');document.getElementById('mapEditor').hidden=true;
+        document.getElementById('toggleMapEditor').setAttribute('aria-expanded','false');
+        document.getElementById('outageFilter').value=event.detail.action==='down'?'inactive':'all';
+        renderDashMapLayers();renderDashboard();renderSubscribers();
+        window.dispatchEvent(new Event('geonet:refresh-notifications'));
+    });
+
+    document.getElementById('reportClusterList').addEventListener('click',event=>{
+        const button=event.target.closest('[data-cluster]');
+        if (!button) return;
+        const cluster=(G.reportClusters || []).find(item=>item.id===button.dataset.cluster);
+        if (!cluster) return;
+        document.getElementById('outageFilter').value='inactive';
+        initDashMap();
+        renderDashMapLayers();
+        window.GeoNetReportClusters.locate(dashMap,cluster,button.dataset.clusterNap);
+        document.getElementById('dashMap').scrollIntoView({behavior:'smooth',block:'center'});
+    });
+
     async function loadSubscriptionRequests(preservePopup = false) {
+        const startedMockRevision=mockNetworkRevision;
         const [response, interruptionsResponse] = await Promise.all([fetch("api/ops.php", {
             method: "POST",
             headers: { "Content-Type": "application/json" },
@@ -770,13 +832,21 @@
         const payloadResponse = await fetch('api/data.php', { credentials: 'same-origin' });
         const payload = await payloadResponse.json();
         if (!payloadResponse.ok || !payload.ok) throw new Error(payload.error || 'Could not refresh network data.');
+        if(startedMockRevision!==mockNetworkRevision)return;
+        const statusChanged = JSON.stringify(G.subscribers.map(s=>[s.id,s.status])) !==
+            JSON.stringify(payload.geonet.subscribers.map(s=>[s.id,s.status]));
+        const openSubscriberId = statusChanged
+            ? Array.from(subscriberMapMarkers).find(([,marker])=>marker.isPopupOpen())?.[0] : null;
         applyPayload(payload);
         pendingSubscriptionRequests = data.requests;
         pendingPlanChangeRequests = data.planChangeRequests || [];
         requestRefreshErrorShown = false;
         renderSubscriptionRequests();
         renderPlanChangeRequests();
-        if (!preservePopup || !dashMap?._popup?.isOpen()) renderDashMapLayers();
+        if (!preservePopup || !dashMap?._popup?.isOpen() || statusChanged) {
+            renderDashMapLayers();
+            if (openSubscriberId) subscriberMapMarkers.get(openSubscriberId)?.openPopup();
+        }
         renderDashboard();
         renderTechnicians();
     }
@@ -797,6 +867,12 @@
         finally { button.disabled = false; }
     }
 
+    async function focusNapBranch(id) {
+        await loadSubscriptionRequests();showView('dashboard');initDashMap();
+        document.getElementById('outageFilter').value='inactive';renderDashMapLayers();
+        const marker=napMapMarkers.get(String(id));
+        if(marker){dashMap.setView(marker.getLatLng(),17);marker.openPopup();document.getElementById('dashMap').scrollIntoView({behavior:'smooth',block:'center'});}
+    }
     async function focusInterruption(reportId) {
         focusedInterruptionId = String(reportId);
         await loadSubscriptionRequests();
@@ -804,6 +880,7 @@
         if (!report) { toast('This report is no longer available in the recent reports. Open Interruption reports to review it.'); return; }
         showView('dashboard');
         initDashMap();
+        document.getElementById('outageFilter').value=report.connection_status==='offline'?'inactive':'active';
         renderDashMapLayers();
         const marker = subscriberMapMarkers.get(report.connection_id);
         if (marker) {
@@ -1158,11 +1235,15 @@
                     <span>Status</span><strong>${escapeHtml(s.status)}</strong>
                 </div>
                 <button class="btn btn-primary" type="button" id="editSubscriber">Edit</button>
+                <button class="btn btn-outline" type="button" id="assignSubscriberNap">${s.napBoxId ? 'Reassign NAP box' : 'Assign NAP box'}</button>
                 ${mapPin}
             `;
             document.getElementById("editSubscriber").addEventListener("click", () => {
                 editingSubId = s.id;
                 renderSubDetail();
+            });
+            document.getElementById('assignSubscriberNap').addEventListener('click',()=>{
+                editingSubId=s.id;renderSubDetail();document.getElementById('subEditForm').elements.nap_box_id.focus();
             });
             renderSubMiniMap(s);
             return;
@@ -1183,6 +1264,10 @@
                 <label class="field">Address
                     <input name="address" maxlength="255" required value="${escapeHtml(s.address)}">
                 </label>
+                <label class="field">NAP box
+                    <select name="nap_box_id" aria-label="Subscriber NAP box"></select>
+                </label>
+                <p class="side-meta">Choose a NAP in the selected barangay. Capacity includes network links and pending requests. Changing the assignment does not move the subscriber's map pin.</p>
                 <label class="field">Phone
                     <input name="phone" maxlength="20" required value="${escapeHtml(s.phone)}">
                 </label>
@@ -1204,6 +1289,19 @@
             <button class="btn btn-danger" type="button" id="deleteSubscriber">Remove subscriber</button>
             ${mapPin}
         `;
+        const editForm=document.getElementById('subEditForm');
+        const refreshNapOptions=()=>{
+            const barangay=G.barangays.find(item=>item.name===editForm.elements.barangay.value);
+            const previous=editForm.elements.nap_box_id.value;
+            const naps=G.landmarks.filter(item=>item.type==='nap' && String(item.barangay_id)===String(barangay?.id));
+            editForm.elements.nap_box_id.innerHTML='<option value="">Not assigned</option>'+naps.map(nap=>{
+                const full=Number(nap.occupiedSlots)>=Number(G.napBoxCapacity||16);
+                return `<option value="${Number(nap.id)}" ${full && Number(nap.id)!==Number(s.napBoxId)?'disabled':''}>${escapeHtml(nap.name)} (${Number(nap.occupiedSlots||0)}/${Number(G.napBoxCapacity||16)} occupied${full?' — full':''})</option>`;
+            }).join('');
+            editForm.elements.nap_box_id.value=naps.some(nap=>String(nap.id)===previous)?previous:'';
+        };
+        refreshNapOptions();editForm.elements.nap_box_id.value=s.napBoxId===null?'':String(s.napBoxId);
+        editForm.elements.barangay.addEventListener('change',refreshNapOptions);
         document.getElementById("cancelEditSubscriber").addEventListener("click", () => {
             editingSubId = null;
             renderSubDetail();
@@ -1215,6 +1313,7 @@
             const result = await postOps({
                 action: "update_subscriber",
                 subscriberId: s.id,
+                csrfToken: document.getElementById('profileCsrfToken').value,
                 ...values
             });
             if (!result) return;
@@ -1321,8 +1420,7 @@
                         <label class="field">Availability
                             <select name="availability" required>
                                 <option value="available" ${t.configuredAvailability === "available" ? "selected" : ""}>Available</option>
-                                <option value="on_duty" ${t.configuredAvailability === "on_duty" ? "selected" : ""}>On duty</option>
-                                <option value="en_route" ${t.configuredAvailability === "en_route" ? "selected" : ""}>En route</option>
+                                <option value="on_duty" ${["on_duty", "en_route"].includes(t.configuredAvailability) ? "selected" : ""}>On duty</option>
                                 <option value="off_duty" ${t.configuredAvailability === "off_duty" ? "selected" : ""}>Off duty</option>
                             </select>
                         </label>
@@ -1333,7 +1431,7 @@
                         </div>
                     </form>
                     <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:8px">
-                        <select data-assign="${t.id}">
+                        <select data-assign="${t.id}" aria-label="Assign outage to ${escapeHtml(t.name)}">
                             <option value="">Assign task…</option>
                             <optgroup label="Active outages">
                                 ${activeOutages.map((o) => `
@@ -2191,45 +2289,6 @@
         closeMapEditorSections();
         setMapMode("subscriber", "Click the map to place the selected subscriber pin.");
     });
-    document.getElementById("copyMapCoordinates").addEventListener("click", () => {
-        if (!dashMap) return;
-        document.getElementById("mapInputLat").value = dashMap.getCenter().lat.toFixed(6);
-        document.getElementById("mapInputLng").value = dashMap.getCenter().lng.toFixed(6);
-    });
-    document.getElementById("applyMapCoordinates").addEventListener("click", async () => {
-        const latInput = document.getElementById("mapInputLat"), lngInput = document.getElementById("mapInputLng");
-        const status = document.getElementById("coordinateStatus");
-        if (!latInput.value || !lngInput.value || !latInput.reportValidity() || !lngInput.reportValidity()) { status.textContent = "Enter valid latitude and longitude."; return; }
-        const lat = Number(latInput.value), lng = Number(lngInput.value), target = document.getElementById("mapCoordinateTarget").value;
-        let result;
-        if (target === "nap") {
-            const box = G.landmarks.find(item => item.type === "nap" && String(item.id) === document.getElementById("napBoxSelect").value);
-            if (!box) { status.textContent = "Select a NAP box in Manage NAP boxes first."; return; }
-            result = await postOps({action:"update_nap_pin", assetId:box.id, name:box.name, lat, lng});
-        } else if (target === "barangay") {
-            const barangay = G.barangays.find(item => String(item.id) === selectedBarangayId);
-            if (!barangay) { status.textContent = "Select a barangay first."; return; }
-            result = await postOps({action:"update_barangay", barangayId:barangay.id, name:barangay.name, lat, lng});
-        } else {
-            if (!mapMode || mapMode === "nap-edit" || mapMode === "coverage-edit") { status.textContent = "Choose a placement or drawing action first. Use the boundary editor to change an existing coverage area."; return; }
-            await handleDashMapClick({latlng:L.latLng(lat,lng)});
-            status.textContent = document.getElementById("mapActionStatus").textContent; return;
-        }
-        if (result) {renderDashMapLayers();dashMap.panTo([lat,lng]);status.textContent="Location updated.";}
-    });
-    document.getElementById("loadCoverageCoordinates").addEventListener("click", () => {
-        const area = G.coverageAreas.find(item=>String(item.id)===document.getElementById("coverageAreaSelect").value);
-        if (!area) {toast("Choose an area in Manage coverage first.");return;}
-        document.getElementById("coverageCoordinateText").value = area.coordinates.map(point=>point.join(',')).join('\n');
-    });
-    document.getElementById("saveCoverageCoordinates").addEventListener("click", async () => {
-        const area = G.coverageAreas.find(item=>String(item.id)===document.getElementById("coverageAreaSelect").value);
-        if (!area) {toast("Choose an area in Manage coverage first.");return;}
-        const coordinates=document.getElementById("coverageCoordinateText").value.trim().split(/\r?\n/).map(line=>line.split(',').map(value=>value.trim()===''?NaN:Number(value)));
-        if(coordinates.length<3 || coordinates.some(point=>point.length!==2 || !point.every(Number.isFinite) || Math.abs(point[0])>90 || Math.abs(point[1])>180)){toast("Enter at least three valid latitude,longitude pairs.");return;}
-        const result=await postOps({action:"update_coverage_area",areaId:area.id,name:area.name,coordinates});
-        if(result){setMapMode(null,"Coverage boundary updated.");renderDashMapLayers();toast(result.message);}
-    });
     document.getElementById("napBoxSelect").addEventListener("change", (event) => {
         const box = G.landmarks.find(item => item.type === "nap" && item.mapVisible && String(item.id) === event.target.value);
         if (!box) {
@@ -2248,6 +2307,19 @@
     });
     document.getElementById("addNapPin").addEventListener("click", () => {
         setMapMode("nap", "Click the map where the new NAP box is located.");
+    });
+    document.getElementById('renameNapBox').addEventListener('click',async()=>{
+        const id=document.getElementById('napBoxSelect').value;
+        const box=G.landmarks.find(item=>item.type==='nap' && String(item.id)===id);
+        if (!box) {toast('Select a NAP box to rename.');return;}
+        const name=window.prompt('New NAP box name:',box.name);
+        if (name===null) return;
+        if (!name.trim()) {toast('Enter a NAP box name.');return;}
+        const result=await postOps({action:'rename_nap_box',assetId:box.id,name:name.trim(),csrfToken:document.getElementById('profileCsrfToken').value});
+        if (!result) return;
+        selectedNapId=String(box.id);renderDashMapLayers();renderBarangayNapBoxes();
+        document.getElementById('mapActionStatus').textContent='NAP box renamed to '+name.trim()+'.';
+        toast(result.message);
     });
     document.getElementById("cancelNapPlacement").addEventListener("click", () => {
         if (mapMode !== "nap") return;
@@ -2304,11 +2376,14 @@
             `<option value="${escapeHtml(area.id)}">${escapeHtml(area.name)}</option>`
         ).join("");
     const hash = (location.hash || "#dashboard").replace("#", "");
+    document.getElementById('outageFilter').value='all';
     showView(titles[hash] ? hash : "dashboard");
+    const initialBranch = new URLSearchParams(location.search).get('napBranch');
     const initialInterruption = new URLSearchParams(location.search).get('interruption');
-    (initialInterruption && /^\d+$/.test(initialInterruption)
+    (initialBranch && /^\d+$/.test(initialBranch) ? focusNapBranch(initialBranch) : initialInterruption && /^\d+$/.test(initialInterruption)
         ? focusInterruption(initialInterruption) : loadSubscriptionRequests()).catch((error) => toast(error.message));
     appInitialized = true;
+    window.GeoNetNapMock.render(G);
     window.setInterval(() => {
         if (
             (activeView === "dashboard" || activeView === "technicians" || activeView === "subscribers") &&

@@ -5,6 +5,7 @@ require_once __DIR__ . "/interruptions.php";
 
 function geonet_sms_simulation_allowed()
 {
+    if(geonet_system_mock_enabled())return true;
     return geonet_sms_config()["mock_mode"] && getenv("RENDER") !== "true" &&
         in_array($_SERVER["REMOTE_ADDR"] ?? "", ["127.0.0.1", "::1"], true);
 }
@@ -95,6 +96,7 @@ function geonet_process_incoming_sms($sender, $message, $messageId, $source)
             $candidate = $find->fetch();
             $note = 'The sender does not match a registered connection.';
             if ($candidate && geonet_sms_phone($candidate['phone']) === $phone) {
+                if($command==='RESTORED')geonet_report_clusters();
                 $subscriber = $candidate;
                 $previous = $candidate['status'];
                 $next = $command === 'DOWN' ? 'offline' : 'online';

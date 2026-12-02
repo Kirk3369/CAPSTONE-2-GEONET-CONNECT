@@ -18,6 +18,8 @@ $_SESSION["profile_csrf_token"] = $csrfToken;
     <link rel="stylesheet" href="assets/sms-inbox.css?v=<?php echo filemtime(__DIR__ . "/assets/sms-inbox.css"); ?>">
     <link rel="stylesheet" href="assets/app.css?v=<?php echo (int) filemtime(__DIR__ . "/assets/app.css"); ?>">
     <link rel="stylesheet" href="assets/design-system.css?v=<?php echo filemtime(__DIR__ . "/assets/design-system.css"); ?>">
+    <link rel="stylesheet" href="assets/report-clusters.css?v=<?php echo filemtime(__DIR__.'/assets/report-clusters.css'); ?>">
+<?php require __DIR__.'/includes/mock-context.php'; ?>
 </head>
 <body>
 <div class="app">
@@ -39,6 +41,7 @@ $_SESSION["profile_csrf_token"] = $csrfToken;
             <a class="nav-item" data-view="analytics" href="#analytics"><i class="fa-solid fa-chart-line"></i> Analytics</a>
             <a class="nav-item" data-view="sms" href="#sms"><i class="fa-solid fa-comment-sms"></i> SMS messages</a>
             <a class="nav-item" data-view="settings" href="#settings"><i class="fa-solid fa-gear"></i> Settings</a>
+            <a class="nav-item" href="announcements.php"><i class="fa-solid fa-bullhorn"></i> Announcements</a>
         </nav>
         <div class="sidebar-foot">San Miguel, Iloilo · GIS ops</div>
     </aside>
@@ -46,7 +49,8 @@ $_SESSION["profile_csrf_token"] = $csrfToken;
     <div class="main">
         <header class="topbar">
             <div>
-                <h2 id="pageTitle">Dashboard</h2>
+                <span class="portal-label">Admin portal</span>
+                <h2 id="pageTitle">Network Map</h2>
                 <p class="topbar-sub">Network visibility across San Miguel, Iloilo</p>
             </div>
             <div class="topbar-right">
@@ -91,7 +95,7 @@ $_SESSION["profile_csrf_token"] = $csrfToken;
                     <div class="card stat">
                         <div class="stat-label">Active outages</div>
                         <div class="stat-value accent-red" id="statOutages">0</div>
-                        <div class="stat-hint">Barangay clusters in the field</div>
+                        <div class="stat-hint">Tracked outage records; report clusters shown below</div>
                     </div>
                     <div class="card stat">
                         <div class="stat-label">Technicians on duty</div>
@@ -104,17 +108,28 @@ $_SESSION["profile_csrf_token"] = $csrfToken;
                         <div class="stat-hint">Green pins on the live map</div>
                     </div>
                 </div>
+                <section class="card panel report-clusters-panel" aria-labelledby="reportClustersTitle">
+                    <div class="panel-head"><div><h3 id="reportClustersTitle">Report-based outage clusters <span id="reportClusterCount">0</span></h3>
+                    <p class="side-meta">Configured NAP branches are localized when all occupied subscriber connections and downstream branches report down; unused and upstream slots are excluded. Without saved connections, six distinct reports in one barangay trigger a cluster. Locations require technician verification.</p></div></div>
+                    <div class="report-cluster-list" id="reportClusterList"><p class="side-meta">Loading report clusters…</p></div>
+                </section>
                 <div class="toolbar">
-                    <label class="map-select-field" for="outageFilter"><span class="map-select-caption">Outage status</span><span class="map-select-control"><i class="fa-solid fa-filter" aria-hidden="true"></i><select id="outageFilter">
-                        <option value="all">All outages</option>
+                    <label class="map-select-field" for="outageFilter"><span class="map-select-caption">Network status</span><span class="map-select-control"><i class="fa-solid fa-filter" aria-hidden="true"></i><select id="outageFilter">
+                        <option value="all" selected>All</option>
                         <option value="active">Active</option>
-                        <option value="resolved">Resolved</option>
+                        <option value="inactive">Inactive</option>
                     </select></span></label>
                     <button class="btn btn-outline" type="button" id="toggleMapEditor"
                             aria-expanded="false" aria-controls="mapEditor">
                         <i class="fa-solid fa-pen-to-square"></i> Edit network map
                     </button>
                 </div>
+                <section class="card panel" id="napMockControls" hidden style="margin-bottom:20px">
+                    <h3>Mock network test</h3>
+                    <p class="side-meta">Unused capacity is filled with test subscribers in this temporary environment. Link slots and pending applications stay reserved. Branch outages create test reports here. You can edit records and test the full workflow; outgoing SMS is logged without sending.</p>
+                    <div class="toolbar"><label>Test NAP branch<select id="napMockNap" aria-label="NAP branch to simulate"></select></label><button type="button" class="btn btn-danger" id="napMockDown">Simulate branch down</button><button type="button" class="btn btn-outline" id="napMockRestore">Restore test branch</button><button type="button" class="btn btn-outline" id="napMockReset">Reset test outages</button></div>
+                </section>
+                <p id="napMockStatus" role="status" aria-live="polite"></p>
                 <div class="dash-grid">
                     <div class="card map-card">
                         <div class="map-head">
@@ -154,6 +169,8 @@ $_SESSION["profile_csrf_token"] = $csrfToken;
                                     <button class="btn btn-outline" type="button" id="addNapPin">Add NAP box</button>
                                     <button class="btn btn-ghost" type="button" id="cancelNapPlacement" hidden>Cancel</button>
                                     <button class="btn btn-outline" type="button" id="editNapBox">Edit NAP box</button>
+                                    <button class="btn btn-outline" type="button" id="renameNapBox">Rename selected NAP</button>
+                                    <a class="btn btn-outline" href="nap-topology.php">Edit NAP connections</a>
                                 </div>
                             </div>
                             <div class="card panel map-editor-section" id="barangayManager" hidden>
@@ -182,13 +199,6 @@ $_SESSION["profile_csrf_token"] = $csrfToken;
                             </div>
                         </div>
                         <p class="map-action-status" id="mapActionStatus" role="status" aria-live="polite"></p>
-                        <details class="map-coordinate-tools" id="mapKeyboardTools"><summary>Map location controls (keyboard alternative)</summary>
-                            <p class="side-meta">Choose a map action above, then enter coordinates to place a pin. You can also move a selected NAP box or barangay without dragging.</p>
-                            <div class="map-coordinate-fields"><label>Latitude<input type="number" id="mapInputLat" step="any" min="-90" max="90" value="10.7794"></label><label>Longitude<input type="number" id="mapInputLng" step="any" min="-180" max="180" value="122.4668"></label><button type="button" class="btn btn-outline" id="copyMapCoordinates">Use map center</button><button type="button" class="btn btn-primary" id="applyMapCoordinates">Apply to current action</button></div>
-                            <label for="mapCoordinateTarget">Action</label><select id="mapCoordinateTarget"><option value="point">Current placement / drawing action</option><option value="nap">Move selected NAP box</option><option value="barangay">Move selected barangay</option></select>
-                            <p id="coordinateStatus" role="status" aria-live="polite"></p>
-                            <details><summary>Edit coverage coordinates</summary><p class="side-meta">Choose an existing area in Manage coverage. Enter one latitude,longitude pair per line (at least three points), then save.</p><label for="coverageCoordinateText">Boundary coordinates</label><textarea id="coverageCoordinateText" rows="5"></textarea><div class="toolbar"><button id="loadCoverageCoordinates" type="button" class="btn btn-outline">Load selected boundary</button><button id="saveCoverageCoordinates" type="button" class="btn btn-primary">Save selected boundary</button></div></details>
-                        </details>
                         <div id="dashMap" class="map"></div>
                     </div>
                     <div class="card panel dashboard-notification-feed">
@@ -353,7 +363,7 @@ $_SESSION["profile_csrf_token"] = $csrfToken;
                 <p class="side-meta">Incident charts include reports opened in the selected period. Capacity and subscriber status are current snapshots. Repair time ends at technician completion; it does not include subscriber confirmation. Uptime is unavailable without continuous monitoring.</p>
                 <div id="operationalMetrics" class="stats"></div>
                 <div class="charts"><section class="card chart-box"><h3>Subscriber interruptions by day</h3><canvas id="reportDayChart"></canvas></section><section class="card chart-box"><h3>Incidents by barangay</h3><canvas id="reportBarangayChart"></canvas></section></div>
-                <div class="settings-grid"><section class="card panel"><h3>Current NAP capacity</h3><p class="side-meta">Occupied includes subscribers and pending applications. Near capacity means at least 80% occupied.</p><div id="napCapacityReport" class="table-wrap"></div></section><section class="card panel"><h3>Technician repair workload</h3><div id="technicianReport" class="table-wrap"></div><h3>Current subscriber status</h3><p class="side-meta">Based on reports and saved records, rather than live connectivity monitoring.</p><div id="subscriberStatusReport"></div></section></div>
+                <div class="settings-grid"><section class="card panel"><h3>Current NAP capacity</h3><p class="side-meta">Occupied includes subscribers and pending applications. Near capacity means at least 80% occupied.</p><div id="napCapacityReport" class="table-wrap"></div></section><section class="card panel"><h3>Technician repair workload</h3><div id="technicianReport" class="table-wrap"></div><h3>Current subscriber status</h3><div id="subscriberStatusReport"></div></section></div>
 
             </section>
 
@@ -361,7 +371,25 @@ $_SESSION["profile_csrf_token"] = $csrfToken;
                 <?php $settingsSms = geonet_sms_config(); ?>
                 <div class="settings-grid">
                     <section class="card panel">
-                        <div class="panel-head"><div><h3>Default map view</h3><p class="side-meta">Choose where the Network Map opens for administrators. Applies on the next page load.</p></div></div>
+                        <div class="panel-head"><h3>System mock mode</h3></div>
+                        <label class="check"><input type="checkbox" id="napMockToggle"> Mock mode (whole system)</label>
+                        <p class="side-meta">Test existing features in a temporary copy of the application with sample subscribers, assignments, maintenance and announcements. Changes and SMS logs stay in that copy. Turning this off discards it and restores live data. Outgoing SMS is always simulated.</p>
+                        <a class="btn btn-outline" href="#dashboard">Open Network Map to test branches</a>
+                        <p id="napMockSettingsStatus" role="status" aria-live="polite"></p>
+                    </section>
+                    <section class="card panel">
+                        <div class="panel-head"><h3>Restoration confirmation</h3></div>
+                        <p class="side-meta">Time subscribers have to confirm restoration or report that their connection is still down after a technician completes a repair. Individual repairs can be automatically confirmed after this window. A report cluster must first receive five distinct subscriber confirmations, or all affected subscribers if fewer than five.</p>
+                        <form id="restorationSettingsForm">
+                            <label>Confirmation window (minutes)<input name="minutes" type="number" min="1" max="10080" step="1" required value="<?php echo geonet_restoration_confirmation_minutes(); ?>"></label>
+                            <p class="side-meta">Default: 300 minutes (5 hours). Allowed: 1 minute to 7 days. Changes apply to newly completed repairs; existing deadlines stay unchanged.</p>
+                            <button type="submit" class="btn btn-primary">Save confirmation window</button>
+                            <p id="restorationSettingsStatus" role="status" aria-live="polite"></p>
+                        </form>
+                    </section>
+                    <details class="card panel map-settings-dropdown">
+                        <summary>Default map view</summary>
+                        <p class="side-meta">Choose where the Network Map opens for administrators. Applies on the next page load.</p>
                         <form id="mapSettingsForm" class="inbox-form">
                             <label>Center latitude<input id="settingsLatitude" type="number" step="any" min="-90" max="90" required value="<?php echo htmlspecialchars(geonet_setting('map_center_lat', '10.7794')); ?>"></label>
                             <label>Center longitude<input id="settingsLongitude" type="number" step="any" min="-180" max="180" required value="<?php echo htmlspecialchars(geonet_setting('map_center_lng', '122.4668')); ?>"></label>
@@ -371,7 +399,7 @@ $_SESSION["profile_csrf_token"] = $csrfToken;
                             <button class="btn btn-primary" id="saveMapSettings" type="submit">Save map defaults</button>
                             <p id="mapSettingsStatus" role="status" aria-live="polite"></p>
                         </form>
-                    </section>
+                    </details>
                     <div>
                         <section class="card panel"><div class="panel-head"><h3>SMS readiness</h3></div>
                             <p>Notifications: <strong><?php echo $settingsSms['enabled'] ? 'Enabled' : 'Disabled'; ?></strong></p>
@@ -633,9 +661,16 @@ $_SESSION["profile_csrf_token"] = $csrfToken;
 <script src="assets/map-legend.js?v=<?php echo (int) filemtime(__DIR__ . "/assets/map-legend.js"); ?>"></script>
 <script src="assets/interruption-popup.js?v=<?php echo (int) filemtime(__DIR__ . "/assets/interruption-popup.js"); ?>"></script>
 <script src="assets/operations.js?v=<?php echo filemtime(__DIR__ . "/assets/operations.js"); ?>"></script>
+<script src="assets/nap-branches.js?v=<?php echo filemtime(__DIR__.'/assets/nap-branches.js'); ?>" data-csrf="<?php echo htmlspecialchars($csrfToken); ?>"></script>
+<script src="assets/report-clusters.js?v=<?php echo filemtime(__DIR__.'/assets/report-clusters.js'); ?>"></script>
+<script src="assets/nap-topology-map.js?v=<?php echo filemtime(__DIR__.'/assets/nap-topology-map.js'); ?>"></script>
+<script src="assets/nap-mock.js?v=<?php echo filemtime(__DIR__.'/assets/nap-mock.js'); ?>"></script>
 <script src="assets/app.js?v=<?php echo (int) filemtime(__DIR__ . "/assets/app.js"); ?>"></script>
 <script src="assets/profile-password.js?v=<?php echo (int) filemtime(__DIR__ . "/assets/profile-password.js"); ?>"></script>
+<script src="assets/restoration-settings.js?v=<?php echo filemtime(__DIR__.'/assets/restoration-settings.js'); ?>"></script>
 <script src="assets/notifications.js?v=<?php echo (int) filemtime(__DIR__ . "/assets/notifications.js"); ?>"></script>
+<script src="assets/movable-navigation.js?v=<?php echo filemtime(__DIR__ . '/assets/movable-navigation.js'); ?>" data-account="<?php echo (int) ($_SESSION['user_id'] ?? 0); ?>"></script>
 <script src="assets/accessibility.js?v=<?php echo filemtime(__DIR__ . "/assets/accessibility.js"); ?>"></script>
+<?php require __DIR__.'/includes/mock-banner.php'; ?>
 </body>
 </html>
